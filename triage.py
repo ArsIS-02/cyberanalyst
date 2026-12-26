@@ -159,6 +159,17 @@ SKILL_HINTS = [
     (r"powershell|encoded", "hunting-for-anomalous-powershell-execution", 10),
     (r"dns|tunnel", "detecting-command-and-control-over-dns", 8),
     (r"контейнер|container", "detecting-container-escape-attempts", 6),
+    # --- новые паттерны (27.12.2026) ---
+    (r"временного каталога|/tmp/|/var/tmp|execve", "detecting-privilege-escalation-attempts", 8),
+    (r"encodedcommand|frombase64|обфускац|деобфускац", "deobfuscating-powershell-obfuscated-malware", 12),
+    (r"script.?block|4104|pwsh", "detecting-suspicious-powershell-execution", 8),
+    (r"usb|накопител|iphone|ipad|мобильное устройство", "analyzing-usb-device-connection-history", 12),
+    (r"4625|4624|4688|4720|4728|rdp|брутфорс.*window", "extracting-windows-event-logs-artifacts", 10),
+    (r"4697|7045|служб|service.*install", "hunting-for-persistence-mechanisms-in-windows", 10),
+    (r"4698|планировщик|schtasks|cron", "hunting-for-scheduled-task-persistence", 10),
+    (r"run.?key|sysmon|реестр", "hunting-for-registry-run-key-persistence", 8),
+    (r"шторм|storm|усталост|шумн|3\+ раза", "implementing-alert-fatigue-reduction", 8),
+    (r"sigma|детект.*правил", "building-detection-rules-with-sigma", 6),
 ]
 
 
