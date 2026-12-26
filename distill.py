@@ -10,22 +10,38 @@
      и выдать эталонный вердикт → пара (ввод, эталон) в dataset-*.jsonl.
   4. Датасет накапливается локально для ночных LoRA-сессий (MLX).
 
-Без настроенного учителя (нет DISTILL_TEACHER_KEY) шаг пропускается с логом —
-псевдонимизация и выгрузка фактов всё равно отрабатывает (проверка маппинга).
+Без настроенного учителя шаг пропускается с логом — псевдонимизация
+и выгрузка фактов всё равно отрабатывает (проверка маппинга).
 
 Ключи config.env:
-  DISTILL_TEACHER_URL   = https://openrouter.ai/api/v1   (или любой OpenAI-совместимый)
-  DISTILL_TEACHER_KEY   = sk-...                          (НЕ коммитить, НЕ логировать)
-  DISTILL_TEACHER_MODEL = qwen/qwen3-next-80b-a3b-instruct:free (пример free-модели)
+  DISTILL_TEACHER_BACKEND = gigachat | openai   (по умолчанию openai)
+
+  Бэкенд gigachat (Freemium для физлиц, 365 млн ток./12 мес):
+  GIGACHAT_CREDENTIALS  = Authorization key из личного кабинета Сбера
+                          (НЕ коммитить, НЕ логировать)
+  GIGACHAT_SCOPE        = GIGACHAT_API_PERS     (для физлиц)
+  GIGACHAT_MODEL        = GigaChat              (Lite-семейство free-тарифа)
+  TLS: корень НУЦ Минцифры берётся из
+  knowledge/distill/certs/russian_trusted_chain.pem (не публикуется).
+
+  Бэкенд openai (любой OpenAI-совместимый API):
+  DISTILL_TEACHER_URL   = https://...api/v1
+  DISTILL_TEACHER_KEY   = sk-...                (НЕ коммитить, НЕ логировать)
+  DISTILL_TEACHER_MODEL = имя модели
+
+  Общие:
   DISTILL_DAYS          = 7      (сколько дней истории брать при первом запуске)
   DISTILL_MAX_ALERTS    = 20     (лимит алертов за прогон — бережём free-квоту)
 """
 import json
 import os
 import re
+import ssl
 import sys
 import time
+import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -107,7 +123,7 @@ def pseudonymize(text, mapping):
     for name in candidate_hosts():
         if name not in mapping["hosts"]:
             mapping["hosts"][name] = f"HOST-{len(mapping['hosts']) + 1}"
-        # точка НЕ блокирует совпадение: ловим и FQDN (host.example.com)
+        # точка НЕ блокирует совпадение: ловим и FQDN (host.monitoring.test)
         text = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])",
                       mapping["hosts"][name], text, flags=re.IGNORECASE)
     def ip_repl(m):
@@ -194,15 +210,31 @@ def alert_verdict(cfg, alert_id):
 
 
 # --------------------------------------------------------------- учитель
+TEACHER_SYSTEM = ("Ты — старший SOC-аналитик. Оцени разбор алерта и выдай "
+                  "эталонный вердикт по тому же шаблону. Отвечай только JSON: "
+                  "{\"score\": 0-10, \"issues\": \"...\", "
+                  "\"reference_verdict\": \"...\"}")
+
+
+def teacher_backend(cfg):
+    return cfg.get("DISTILL_TEACHER_BACKEND", "openai").strip().lower()
+
+
+def teacher_configured(cfg):
+    if teacher_backend(cfg) == "gigachat":
+        return bool(cfg.get("GIGACHAT_CREDENTIALS"))
+    return bool(cfg.get("DISTILL_TEACHER_KEY") and cfg.get("DISTILL_TEACHER_URL")
+                and cfg.get("DISTILL_TEACHER_MODEL"))
+
+
 def ask_teacher(cfg, prompt):
+    if teacher_backend(cfg) == "gigachat":
+        return ask_teacher_gigachat(cfg, prompt)
     url = cfg["DISTILL_TEACHER_URL"].rstrip("/") + "/chat/completions"
     body = json.dumps({
         "model": cfg["DISTILL_TEACHER_MODEL"],
         "messages": [
-            {"role": "system", "content":
-             "Ты — старший SOC-аналитик. Оцени разбор алерта и выдай эталонный "
-             "вердикт по тому же шаблону. Отвечай только JSON: "
-             "{\"score\": 0-10, \"issues\": \"...\", \"reference_verdict\": \"...\"}"},
+            {"role": "system", "content": TEACHER_SYSTEM},
             {"role": "user", "content": prompt}],
         "temperature": 0.2,
         "max_tokens": 1200,
@@ -211,6 +243,69 @@ def ask_teacher(cfg, prompt):
         "Authorization": "Bearer " + cfg["DISTILL_TEACHER_KEY"],
         "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as r:
+        resp = json.load(r)
+    return resp["choices"][0]["message"]["content"]
+
+
+# ------------------------------------------------- учитель: GigaChat (Сбер)
+# API: https://api.giga.chat/v1, OAuth: ngw.devices.sberbank.ru:9443/api/v2/oauth
+# Токен живёт 30 минут — кэшируем на диске и перевыпускаем заранее.
+GIGACHAT_API = "https://api.giga.chat/v1"
+GIGACHAT_OAUTH = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+GC_CA_PATH = os.path.join(DISTILL_DIR, "certs", "russian_trusted_chain.pem")
+GC_TOKEN_CACHE = os.path.join(DISTILL_DIR, ".gc_token.json")
+
+
+def gc_ssl_context():
+    if not os.path.exists(GC_CA_PATH):
+        raise RuntimeError(
+            f"нет {GC_CA_PATH} — положите цепочку Russian Trusted Root CA (НУЦ Минцифры)")
+    return ssl.create_default_context(cafile=GC_CA_PATH)
+
+
+def gc_token(cfg, ctx):
+    now = time.time()
+    if os.path.exists(GC_TOKEN_CACHE):
+        try:
+            with open(GC_TOKEN_CACHE, encoding="utf-8") as f:
+                cache = json.load(f)
+            if cache.get("expires_at", 0) - 120 > now:
+                return cache["access_token"]
+        except Exception:
+            pass
+    body = urllib.parse.urlencode(
+        {"scope": cfg.get("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")}).encode()
+    req = urllib.request.Request(GIGACHAT_OAUTH, data=body, headers={
+        "Authorization": "Basic " + cfg["GIGACHAT_CREDENTIALS"],
+        "RqUID": str(uuid.uuid4()),
+        "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        resp = json.load(r)
+    # expires_at у Сбера приходит в миллисекундах
+    expires = (resp.get("expires_at") or 0) / 1000.0 or now + 1700
+    with open(GC_TOKEN_CACHE, "w", encoding="utf-8") as f:
+        json.dump({"access_token": resp["access_token"],
+                   "expires_at": expires}, f)
+    os.chmod(GC_TOKEN_CACHE, 0o600)
+    return resp["access_token"]
+
+
+def ask_teacher_gigachat(cfg, prompt):
+    ctx = gc_ssl_context()
+    token = gc_token(cfg, ctx)
+    body = json.dumps({
+        "model": cfg.get("GIGACHAT_MODEL", "GigaChat"),
+        "messages": [
+            {"role": "system", "content": TEACHER_SYSTEM},
+            {"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_tokens": 1200,
+    }).encode()
+    req = urllib.request.Request(GIGACHAT_API + "/chat/completions",
+                                 data=body, headers={
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180, context=ctx) as r:
         resp = json.load(r)
     return resp["choices"][0]["message"]["content"]
 
@@ -234,10 +329,12 @@ def main():
     alerts = closed_alerts_since(cfg, since, limit)
     log(f"закрытых алертов с {datetime.fromtimestamp(since, timezone.utc):%Y-%m-%d %H:%M}Z: {len(alerts)}")
 
-    teacher_on = bool(cfg.get("DISTILL_TEACHER_KEY") and cfg.get("DISTILL_TEACHER_URL")
-                      and cfg.get("DISTILL_TEACHER_MODEL"))
-    if not teacher_on:
-        log("учитель не настроен (DISTILL_TEACHER_*) — только псевдонимизация и выгрузка")
+    teacher_on = teacher_configured(cfg)
+    if teacher_on:
+        log(f"учитель: бэкенд {teacher_backend(cfg)}")
+    else:
+        log("учитель не настроен (DISTILL_TEACHER_* / GIGACHAT_CREDENTIALS) "
+            "— только псевдонимизация и выгрузка")
 
     mapping = load_mapping()
     date_tag = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")

@@ -132,9 +132,12 @@ host-office) — закрыт как `Closed · Legitimate` с полным пр
 ## Дистилляция и подготовка к LoRA (v6, 27.12.2026)
 
 Направление развития — дообучение весов модели (LoRA через MLX) без расходов
-на GPU-облако. Схема «учитель → ученик» на бесплатных LLM API
-(OpenRouter, Google AI Studio, Groq, GitHub Models — см. обзорные таблицы
-бесплатных провайдеров):
+на GPU-облако. Схема «учитель → ученик» на бесплатных LLM API.
+Выбранный бэкенд учителя — **GigaChat** (Freemium для физлиц: 365 млн
+токенов на 12 месяцев, данные в РФ; официальный API `api.giga.chat`,
+OAuth-токен 30 мин перевыпускается автоматически). `distill.py`
+поддерживает два бэкенда (`DISTILL_TEACHER_BACKEND`): `gigachat` и любой
+OpenAI-совместимый API (`openai`).
 
 ```
 закрытые алерты IRIS ──► distill.py ──► псевдонимизация ──► учитель (внешний API)
@@ -160,8 +163,11 @@ host-office) — закрыт как `Closed · Legitimate` с полным пр
   повод пересмотреть, а не переподписать.
 - **Датасет накапливается ночами** (окно 02:00–06:00, `nightly_pipeline.sh`,
   шаг 4): сначала псевдонимизация и выгрузка, вызов учителя — только при
-  настроенном `DISTILL_TEACHER_*` в `config.env` (лимиты free-тарифов
-  учитываются: `DISTILL_MAX_ALERTS`, паузы между запросами).
+  настроенном бэкенде (`GIGACHAT_CREDENTIALS` либо `DISTILL_TEACHER_*`)
+  в `config.env` (лимиты free-тарифов учитываются: `DISTILL_MAX_ALERTS`,
+  паузы между запросами). Для GigaChat TLS доверяет корню НУЦ Минцифры
+  (`knowledge/distill/certs/russian_trusted_chain.pem`, отпечаток корня
+  сверен с официально опубликованным; файл в `.gitignore`).
 - **Библиотека навыков расширена 15 → 27** (`knowledge/skills/`): добавлены
   сжатые паттерны под детекты лаборатории — privilege escalation (sudo/auditd),
   деобфускация PowerShell, USB-история, Windows event logs (4625/4688/4728),
