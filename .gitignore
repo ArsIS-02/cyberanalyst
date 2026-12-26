@@ -6,3 +6,6 @@ knowledge/learnings/
 knowledge/wiki/
 __pycache__/
 .DS_Store
+
+# локальный датасет дистилляции и маппинг псевдонимов
+knowledge/distill/
