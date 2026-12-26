@@ -1,0 +1,17 @@
+[
+  {
+    "name": "browser-quarantine-xattr",
+    "title_re": "Снятие карантина с приложения",
+    "fields_re": "Yandex\\.app|Google Chrome\\.app"
+  },
+  {
+    "name": "attck-smoke-jenkins",
+    "title_re": "Encoded PowerShell|T1105",
+    "fields_re": "smk-t\\d+"
+  },
+  {
+    "name": "multitul-jxa-host-office",
+    "title_re": "plist в автозагрузке|JXA",
+    "fields_re": "[Mm]acBook-Pro.*osascript|osascript.*[Mm]acBook-Pro"
+  }
+]

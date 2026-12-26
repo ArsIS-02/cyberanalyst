@@ -1,0 +1,8 @@
+config.env
+processed.json
+logs/
+knowledge/history/
+knowledge/learnings/
+knowledge/wiki/
+__pycache__/
+.DS_Store
