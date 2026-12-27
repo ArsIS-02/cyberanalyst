@@ -123,7 +123,7 @@ def pseudonymize(text, mapping):
     for name in candidate_hosts():
         if name not in mapping["hosts"]:
             mapping["hosts"][name] = f"HOST-{len(mapping['hosts']) + 1}"
-        # точка НЕ блокирует совпадение: ловим и FQDN (host.monitoring.test)
+        # точка НЕ блокирует совпадение: ловим и FQDN (host.example.com)
         text = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])",
                       mapping["hosts"][name], text, flags=re.IGNORECASE)
     def ip_repl(m):
