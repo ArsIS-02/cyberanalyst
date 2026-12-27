@@ -1,6 +1,6 @@
 #!/bin/sh
 # Запуск триаж-агента: обработка новых открытых алертов IRIS.
-cd /Users/owner/triage-agent || exit 1
+cd /Users/admin/triage-agent || exit 1
 /usr/bin/python3 triage.py >> logs/run.log 2>&1
 
 # Ежесуточное обновление: статьи HomeWiki + выгрузка базы в Open Notebook.

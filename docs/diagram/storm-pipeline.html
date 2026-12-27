@@ -1,0 +1,89 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><style>
+    body { margin:0; background:#ffffff; font-family:-apple-system,'SF Pro Text','Segoe UI',Roboto,sans-serif; width:1420px; height:735px; }
+    </style></head><body>
+    <svg width="1420" height="735" viewBox="0 0 1420 735" xmlns="http://www.w3.org/2000/svg">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#64748b"/></marker></defs>
+      <text x="710.0" y="40" text-anchor="middle" font-size="25" font-weight="800" fill="#0f172a">Как Кибераналитик разбирает штормы логов</text>
+      <text x="710.0" y="67" text-anchor="middle" font-size="14" fill="#64748b">storm_analysis() · выборка из Graylog за окно сработки и частотный анализ топ-паттернов до генерации вердикта</text>
+      <rect x="25" y="100" width="250" height="210" rx="14" fill="#eef2ff" stroke="#6366f1" stroke-width="2.2"/>
+<text x="150.0" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#312e81">Агрегационный алерт</text>
+<text x="150.0" y="148" text-anchor="middle" font-size="12" fill="#334155">«Шторм логов с источника»</text>
+<text x="150.0" y="167" text-anchor="middle" font-size="12" fill="#334155">«Всплеск ошибок …»</text>
+<text x="150.0" y="186" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="150.0" y="205" text-anchor="middle" font-size="12" fill="#334155">В полях алерта:</text>
+<text x="150.0" y="224" text-anchor="middle" font-size="12" fill="#334155">• group_by_fields</text>
+<text x="150.0" y="243" text-anchor="middle" font-size="12" fill="#334155">• timerange_start / end</text>
+<text x="150.0" y="262" text-anchor="middle" font-size="12" fill="#334155">• count() — объём</text>
+<line x1="275" y1="205" x2="310" y2="205" stroke="#64748b" stroke-width="2.4" marker-end="url(#arr)"/>
+<rect x="310" y="100" width="270" height="210" rx="14" fill="#ecfeff" stroke="#06b6d4" stroke-width="2.2"/>
+<text x="445.0" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#155e75">Запрос Graylog</text>
+<text x="445.0" y="148" text-anchor="middle" font-size="12" fill="#334155">POST/GET /api/search/</text>
+<text x="445.0" y="167" text-anchor="middle" font-size="12" fill="#334155">universal/absolute</text>
+<text x="445.0" y="186" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="445.0" y="205" text-anchor="middle" font-size="12" fill="#334155">query из group_by_fields,</text>
+<text x="445.0" y="224" text-anchor="middle" font-size="12" fill="#334155">окно timerange_start–end,</text>
+<text x="445.0" y="243" text-anchor="middle" font-size="12" fill="#334155">limit=400,</text>
+<text x="445.0" y="262" text-anchor="middle" font-size="12" fill="#334155">Accept: application/json</text>
+<line x1="580" y1="205" x2="615" y2="205" stroke="#64748b" stroke-width="2.4" marker-end="url(#arr)"/>
+<rect x="615" y="100" width="270" height="210" rx="14" fill="#fffbeb" stroke="#f59e0b" stroke-width="2.2"/>
+<text x="750.0" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#92400e">Анализ скриптом</text>
+<text x="750.0" y="148" text-anchor="middle" font-size="12" fill="#334155">Не моделью!</text>
+<text x="750.0" y="167" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="750.0" y="186" text-anchor="middle" font-size="12" fill="#334155">Нормализация строк:</text>
+<text x="750.0" y="205" text-anchor="middle" font-size="12" fill="#334155">ts → &lt;ts&gt;, IP → &lt;ip&gt;,</text>
+<text x="750.0" y="224" text-anchor="middle" font-size="12" fill="#334155">pid/hex → &lt;n&gt;/&lt;hex&gt;</text>
+<text x="750.0" y="243" text-anchor="middle" font-size="12" fill="#334155">Частотный счёт →</text>
+<text x="750.0" y="262" text-anchor="middle" font-size="12" fill="#334155">топ-8 паттернов [n×]</text>
+<line x1="885" y1="205" x2="920" y2="205" stroke="#64748b" stroke-width="2.4" marker-end="url(#arr)"/>
+<rect x="920" y="100" width="230" height="210" rx="14" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="2.2"/>
+<text x="1035.0" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#4c1d95">Факты модели</text>
+<text x="1035.0" y="148" text-anchor="middle" font-size="12" fill="#334155">Блок в facts:</text>
+<text x="1035.0" y="167" text-anchor="middle" font-size="12" fill="#334155">«ВЫБОРКА ЛОГОВ</text>
+<text x="1035.0" y="186" text-anchor="middle" font-size="12" fill="#334155">ШТОРМА»</text>
+<text x="1035.0" y="205" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="1035.0" y="224" text-anchor="middle" font-size="12" fill="#334155">Правило №11 промпта:</text>
+<text x="1035.0" y="243" text-anchor="middle" font-size="12" fill="#334155">вердикт опирается на</text>
+<text x="1035.0" y="262" text-anchor="middle" font-size="12" fill="#334155">паттерны, не счётчик</text>
+<line x1="1150" y1="205" x2="1185" y2="205" stroke="#64748b" stroke-width="2.4" marker-end="url(#arr)"/>
+<rect x="1185" y="100" width="210" height="210" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="2.2"/>
+<text x="1290.0" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#065f46">Вердикт</text>
+<text x="1290.0" y="148" text-anchor="middle" font-size="12" fill="#334155">Штатный поток</text>
+<text x="1290.0" y="167" text-anchor="middle" font-size="12" fill="#334155">→ ЗАКРЫТЬ</text>
+<text x="1290.0" y="186" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="1290.0" y="205" text-anchor="middle" font-size="12" fill="#334155">Аномалия /</text>
+<text x="1290.0" y="224" text-anchor="middle" font-size="12" fill="#334155">неизвестно →</text>
+<text x="1290.0" y="243" text-anchor="middle" font-size="12" fill="#334155">ЭСКАЛАЦИЯ</text>
+<rect x="25" y="365" width="450" height="275" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="2.2"/>
+<text x="250.0" y="391" text-anchor="middle" font-size="14" font-weight="700" fill="#065f46">Пример 1: «тихий» шторм (обезличен)</text>
+<text x="250.0" y="413" text-anchor="middle" font-size="12" fill="#334155">Всего за 5 мин: 128 685 событий — ранее эскалация.</text>
+<text x="250.0" y="432" text-anchor="middle" font-size="12" fill="#334155">В топе выборки Graylog:</text>
+<text x="250.0" y="451" text-anchor="middle" font-size="12" fill="#334155">[114×] PATH item=&lt;n&gt; name=… cwd=/home/… (auditd)</text>
+<text x="250.0" y="470" text-anchor="middle" font-size="12" fill="#334155">[58×]  PROCTITLE &lt;hex&gt; → «/usr/bin/python3 /bin/dnf upgrade»</text>
+<text x="250.0" y="489" text-anchor="middle" font-size="12" fill="#334155">[2×]   файлы пакетов firmware</text>
+<text x="250.0" y="508" text-anchor="middle" font-size="12" fill="#334155">Вывод: регламентное обновление ОС + шум аудита.</text>
+<text x="250.0" y="527" text-anchor="middle" font-size="12" fill="#334155">Угрозы нет — закрыт как ЛП.</text>
+<rect x="495" y="365" width="450" height="275" rx="14" fill="#ecfeff" stroke="#06b6d4" stroke-width="2.2"/>
+<text x="720.0" y="391" text-anchor="middle" font-size="14" font-weight="700" fill="#155e75">Пример 2: всплеск ошибок прокси</text>
+<text x="720.0" y="413" text-anchor="middle" font-size="12" fill="#334155">Всего за 5 мин: 17 ошибок контейнера прокси.</text>
+<text x="720.0" y="432" text-anchor="middle" font-size="12" fill="#334155">В топе выборки Graylog:</text>
+<text x="720.0" y="451" text-anchor="middle" font-size="12" fill="#334155">[16×] http.log.error dial tcp &lt;ip&gt;: connect:</text>
+<text x="720.0" y="470" text-anchor="middle" font-size="12" fill="#334155">      connection refused</text>
+<text x="720.0" y="489" text-anchor="middle" font-size="12" fill="#334155">[1×]  write: broken pipe к апстриму</text>
+<text x="720.0" y="508" text-anchor="middle" font-size="12" fill="#334155">Вывод: недоступность апстрима в окне перезапуска</text>
+<text x="720.0" y="527" text-anchor="middle" font-size="12" fill="#334155">стека (регламентные работы). Не атака.</text>
+<rect x="965" y="365" width="430" height="275" rx="14" fill="#f8fafc" stroke="#64748b" stroke-width="2.2"/>
+<text x="1180.0" y="391" text-anchor="middle" font-size="14" font-weight="700" fill="#1e293b">Ключевой принцип</text>
+<text x="1180.0" y="413" text-anchor="middle" font-size="12" fill="#334155">Счётчик 100 000+ НЕ означает атаку,</text>
+<text x="1180.0" y="432" text-anchor="middle" font-size="12" fill="#334155">а 15 ошибок — не всегда шум.</text>
+<text x="1180.0" y="451" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="1180.0" y="470" text-anchor="middle" font-size="12" fill="#334155">Решение принимается по СОДЕРЖИМОМУ</text>
+<text x="1180.0" y="489" text-anchor="middle" font-size="12" fill="#334155">потока, которое скрипт извлекает</text>
+<text x="1180.0" y="508" text-anchor="middle" font-size="12" fill="#334155">из Graylog за точное окно сработки.</text>
+<text x="1180.0" y="527" text-anchor="middle" font-size="12" fill="#334155"></text>
+<text x="1180.0" y="546" text-anchor="middle" font-size="12" fill="#334155">Ошибка запроса Graylog → блок честно</text>
+<text x="1180.0" y="565" text-anchor="middle" font-size="12" fill="#334155">сообщает о недоступности → модель</text>
+<text x="1180.0" y="584" text-anchor="middle" font-size="12" fill="#334155">склоняется к эскалации, не гадает.</text>
+<rect x="25" y="665" width="1370" height="48" rx="10" fill="#eef2ff"/>
+<text x="710" y="695" text-anchor="middle" font-size="13" fill="#312e81">Задержка: +1 запрос Graylog (~1 с) на алерт; экономия за счёт того, что не нужны десятки раундов уточнений у человека.</text>
+    </svg></body></html>

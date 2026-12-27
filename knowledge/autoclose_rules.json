@@ -10,8 +10,13 @@
     "fields_re": "smk-t\\d+"
   },
   {
-    "name": "multitul-jxa-host-office",
+    "name": "multitul-jxa-macbookpro",
     "title_re": "plist в автозагрузке|JXA",
     "fields_re": "[Mm]acBook-Pro.*osascript|osascript.*[Mm]acBook-Pro"
+  },
+  {
+    "name": "digest-status-normal",
+    "title_re": "^DIGEST - ",
+    "fields_re": "\"dg_status\": \"всё в норме\""
   }
 ]

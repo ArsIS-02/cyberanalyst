@@ -1,0 +1,60 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><style>
+* { box-sizing:border-box; margin:0; }
+body { font-family:-apple-system,'SF Pro Text','Segoe UI',Roboto,sans-serif; background:#090b10; color:#e5e7eb; }
+.wrap { display:flex; width:1560px; }
+.side { width:210px; background:#0c0f16; border-right:1px solid #1f2430; padding:20px 14px; min-height:980px; }
+.logo { font-weight:700; font-size:15px; margin-bottom:24px; color:#fff; }
+.menu { color:#94a3b8; font-size:13px; line-height:2.5; padding-left:8px; }
+.menu .on { color:#fff; font-weight:600; background:#172554; border-radius:6px; padding:0 8px; margin-left:-8px; }
+.main { flex:1; padding:20px 26px; }
+.top { display:flex; align-items:center; gap:14px; margin-bottom:16px; }
+.badge { background:#dcfce7; color:#15803d; font-weight:700; font-size:12px; padding:4px 10px; border-radius:6px; }
+.badge.open { background:#e0e7ff; color:#4338ca; }
+.badge.low { background:#fef3c7; color:#b45309; }
+h1 { font-size:19px; font-weight:700; }
+.meta { color:#64748b; font-size:12px; margin-top:6px; }
+.card { background:#11141d; border:1px solid #232936; border-radius:12px; padding:18px 20px; margin-top:18px; }
+.ch { display:flex; align-items:center; gap:10px; color:#cbd5e1; font-size:13px; font-weight:600; margin-bottom:12px; }
+.av { width:28px; height:28px; border-radius:50%; background:#6366f1; color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; }
+.av.adm { background:#0ea5e9; }
+.body { font-size:13.5px; line-height:1.62; white-space:pre-wrap; color:#d5dbe5; }
+.code { background:#0d1f17; border-left:3px solid #10b981; padding:10px 14px; border-radius:6px; margin-top:10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; color:#a7f3d0; white-space:pre; line-height:1.65; }
+.tags { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+.tag { background:#1e293b; color:#cbd5e1; font-size:11.5px; padding:4px 10px; border-radius:14px; }
+.panel { width:330px; background:#0c0f16; border-left:1px solid #1f2430; padding:20px; font-size:12.5px; color:#94a3b8; line-height:1.7; }
+.row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #1b202c; }
+.row b { color:#e2e8f0; font-weight:600; }
+button { background:#2563eb; color:#fff; border:none; padding:7px 14px; border-radius:8px; font-size:12px; margin-left:8px; }
+</style></head><body>
+<div class="wrap">
+<div class="side"><div class="logo">◉ DFIR IRIS</div>
+<div class="menu">Home<br>Dashboards<br><span class="on">Alerts</span><br>Incident<br>Manage Incidents<br>Assets<br>Settings</div></div>
+<div class="main">
+<div class="top"><span class="badge">Closed · Legitimate</span><h1>Доступность: всплеск ошибок прокси caddy — count()=17.0</h1></div>
+<div class="meta">#A-2105 &nbsp;·&nbsp; Graylog &nbsp;·&nbsp; Комментарии 1</div>
+<div class="card">
+<div class="ch"><span class="av">К</span> Кибераналитик &nbsp;<span class="meta">27.12.2026, 09:48</span> <button>Closed</button></div>
+<div class="body">[Кибераналитик] Вердикт локального кибераналитика (qwen2.5:14b-instruct), автозакрытие.
+
+id 2105, дата регистрации 27.12.2026. Сработка 09:43:15 +05:00 на основании логов Graylog (агрегированное событие по контейнеру прокси caddy) на всплеск ошибок 17 событий за 5 минут. Хост — сервер мониторинга (10.10.0.11), контейнер caddy. Сеанс пользователя — не применимо (системное событие). Ключевой процесс — reverse proxy caddy, родительский — контейнерный рантайм podman.
+
+По выборке логов Graylog за окно сработки 16 из 17 сообщений — однотипные ошибки «dial tcp &lt;ip&gt;: connect: connection refused» к апстриму прокси (192.0.2.55), 1 — «broken pipe» при закрытии соединения. Ошибки носят массовый характер доступности апстрима в коротком окне, совпадающем с плановым перезапуском стека мониторинга администратором; после перезапуска поток ошибок прекратился. Признаков сканирования, внешних атакующих адресов и попыток обхода нет.
+
+угроза: нет — отказ соединения к внутреннему апстриму во время перезапуска сервиса, вредоносные паттерны отсутствуют.
+инцидент: не регистрируется — кратковременный отказ доступности к внутреннему сервису, восстановлено без воздействия на CIA.
+нарушение пользователя: нет — плановые регламентные работы администратора.</div>
+<div class="code">ВЫБОРКА ЛОГОВ ШТОРМА (из блока фактов скрипта):
+  [16x] {level:error, logger:http.log.error, msg: dial tcp &lt;ip&gt;: connect: connection refused}
+  [1x]  {level:error, logger:http.log.error, msg: readfrom tcp &lt;ip&gt;-&gt;&lt;ip&gt;: write: broken pipe}</div>
+<div class="tags"><span class="tag">Выборка Graylog: 17/17 сообщений</span><span class="tag">Сгенерировано за 214 с</span><span class="tag">Без эскалации человеку</span></div>
+</div>
+</div>
+<div class="panel">
+<b style="color:#e2e8f0">Детали алерта (макет)</b>
+<div class="row"><span>Status</span><b>Closed</b></div>
+<div class="row"><span>Resolution</span><b>Legitimate</b></div>
+<div class="row"><span>Источник</span><b>Graylog</b></div>
+<div class="row"><span>Актив</span><b>linux-server-1</b></div>
+<div style="margin-top:14px;font-size:11.5px">Обезличенная иллюстрация интерфейса с вымышленными данными.</div>
+</div>
+</div></body></html>

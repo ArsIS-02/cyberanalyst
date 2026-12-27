@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Локальный триаж-агент IRIS — лаборатория example.com.
+"""Локальный триаж-агент IRIS — лаборатория example.local.
 
 Пайплайн: IRIS (открытые алерты) -> база знаний -> Ollama (qwen2.5) -> вердикт + решение.
 Режимы работы (config.env: AUTO_CLOSE=1):
@@ -19,12 +19,15 @@
     python3 triage.py <id>       # обработать конкретный алерт (даже закрытый, для теста)
     python3 triage.py --dry-run  # без публикации комментария и без закрытия
 """
+import base64
+import collections
 import datetime
 import json
 import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -32,6 +35,45 @@ KNOWLEDGE_DIR = os.path.join(BASE_DIR, "knowledge")
 HISTORY_DIR = os.path.join(KNOWLEDGE_DIR, "history")
 STATE_FILE = os.path.join(BASE_DIR, "processed.json")
 DRAFT_MARK = "[Кибераналитик]"
+CYBER_LOGIN = "cyberanalyst"  # учётка агента в IRIS
+AUTOREPEAT_PREFIX = "🔁 Повторное срабатывание"  # автокомментарий IRIS, не ответ
+# Маркеры подтверждения в ответе администратора — детерминированное
+# закрытие без генерации (см. также правило 12 системного промпта).
+# Кодовые фразы закрытия (предлагаются Кибераналитиком в эскалации).
+# Формат — отдельная строка «закрыть, <причина>»: защита от случайного
+# совпадения в середине текста. Раскладка исправляется заранее (fix_layout).
+CLOSE_PHRASES = [
+    (r"моя активность", "активность владельца"),
+    (r"легитимная активность", "легитимная активность"),
+    (r"неактуальная информация", "неактуальная информация"),
+    (r"некорректная корреляция", "некорректная корреляция детекта"),
+    (r"мо[её] тестирование", "тестирование владельца"),
+]
+
+
+def match_close_reason(text):
+    """Кодовая фраза закрытия -> причина (строка) или None."""
+    for pat, reason in CLOSE_PHRASES:
+        if re.search(r"^\s*закрыть\s*[,.]?\s*" + pat + r"\s*[.!]?\s*$",
+                     text or "", re.I | re.M):
+            return reason
+    return None
+
+# Русская фраза, набранная в английской раскладке (ЙЦУКЕН) -> кириллица.
+EN2RU = str.maketrans(
+    "qwertyuiop[]asdfghjkl;'zxcvbnm,./`QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?~",
+    "йцукенгшщзхъфывапролджэячсмитьбю.ёЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,Ё")
+
+
+def fix_layout(text):
+    """Если в ответе нет кириллицы — пробуем читать как RU-фразу в EN-раскладке.
+
+    Безопасно: произвольный латинский текст превращается в кир-абракадабру,
+    которая кодовой фразе всё равно не соответствует.
+    """
+    if re.search(r"[а-яА-ЯёЁ]", text):
+        return text
+    return text.translate(EN2RU)
 
 # ----------------------------------------------------------------- конфиг
 
@@ -53,6 +95,8 @@ IRIS_KEY = CFG["IRIS_KEY"]
 AUTO_CLOSE = CFG.get("AUTO_CLOSE", "0") == "1"
 OLLAMA_URL = CFG.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = CFG.get("OLLAMA_MODEL", "qwen2.5:7b-instruct")
+GRAYLOG_URL = CFG.get("GRAYLOG_URL", "").rstrip("/")
+GRAYLOG_TOKEN = CFG.get("GRAYLOG_TOKEN", "")
 
 # Автозакрытие запрещено для severity из этого множества (IRIS: 4 high, 5 critical)
 NO_AUTOCLOSE_SEVERITIES = {4, 5}
@@ -269,6 +313,27 @@ def save_state(st):
 # ----------------------------------------------------------------- IRIS
 
 
+def last_human_comment(a):
+    """Последний содержательный комментарий алерта: (логин_автора, текст).
+
+    Автокомментарии повторных срабатываний (автоматика IRIS под учёткой
+    administrator) ответом не считаются. (None, None) — комментариев нет
+    (или API недоступен — тогда не молчим, анализируем).
+    """
+    try:
+        d = iris_get(f"/api/v2/alerts/{a['alert_id']}/comments")
+    except Exception as e:
+        log(f"алерт {a['alert_id']}: комментарии недоступны ({e}) — анализируем")
+        return None, None
+    items = [c for c in (d.get("data") or [])
+             if not str(c.get("comment_text", "")).startswith(AUTOREPEAT_PREFIX)]
+    if not items:
+        return None, None
+    last = max(items, key=lambda c: c.get("comment_id", 0))
+    return (last.get("user") or {}).get("user_login") or None, \
+        str(last.get("comment_text", ""))
+
+
 def open_alerts(span=80):
     d = iris_get("/api/v2/alerts?sort=desc&order_by=alert_id&per_page=1")
     maxid = d["data"][0]["alert_id"]
@@ -308,26 +373,28 @@ YEKT = datetime.timezone(datetime.timedelta(hours=5))
 # Канонический маппинг хостов (sync с knowledge/hosts.md!) —
 # подставляется скриптом, модель IP не придумывает.
 HOSTS = {
+    # Обезличенный пример (синхронизирован с knowledge/hosts.md публичной версии).
+    # В рабочей лаборатории подставьте свои хосты и адреса.
     "host-monitor": ("192.0.2.137", "сервер мониторинга (Graylog, Caddy)"),
-    "host-edr": ("192.0.2.55", "Wazuh 5.0, HomeRepo"),
-    "host-rpi": ("192.0.2.149", "Raspberry Pi"),
+    "host-edr": ("192.0.2.55", "Wazuh-стек, HomeRepo"),
+    "host-rpi": ("192.0.2.149", "Raspberry Pi, лёгкие агенты"),
     "host-smb": ("192.0.2.56", "SMB-сервер"),
     "host-services": ("192.0.2.210", "РЕД ОС, сервисы"),
     "server": ("192.0.2.50", "РЕД ОС, сервисы"),
     "wazuh": ("192.0.2.117", "Wazuh-площадка"),
     "host-edr2": ("192.0.2.37", "Wazuh-площадка"),
-    "host-linux-pc": ("192.0.2.145", "рабочая станция владельца, выключается"),
+    "host-linux-pc": ("192.0.2.145", "рабочая станция администратора (dual-boot)"),
     "edge-router": ("192.0.2.1", "роутер, WAN 203.0.113.10"),
     "dc": ("192.0.2.254", "AD DS dc.example.local"),
-    "host-win11-pc": ("192.0.2.147", "Windows 11, выключается ~20:00"),
-    "host-console": ("192.0.2.3", "консоль владельца (Kimi desktop, triage-агент)"),
+    "host-win11-pc": ("192.0.2.147", "Windows 11"),
+    "host-console": ("192.0.2.3", "консоль владельца (triage-агент)"),
     "host-office": ("198.51.100.6 (VPN)", "офисная машина, постоянно в VPN"),
-    "host-laptop": ("192.0.2.5 (дома) / VPN", "ноутбук, кочует дом↔офис"),
+    "host-laptop": ("192.0.2.5 / VPN", "ноутбук, дом и офис"),
 }
 
 
 def canonical_host(raw):
-    """'host-laptop' / 'host-office|wifi-guest' -> строка из HOSTS или None."""
+    """'MacBook-Main' / 'macbook-office|Guest-WiFi' -> строка из HOSTS или None."""
     if not raw:
         return None
     key = str(raw).split("|")[0].strip().lower()
@@ -345,6 +412,69 @@ def to_yekt(ts):
         return dt.astimezone(YEKT).strftime("%d.%m.%Y %H:%M:%S +05:00")
     except Exception:
         return f"{ts} (UTC, не распарсено)"
+
+
+def graylog_abs(query, frm, to, limit=400, fields="source,message"):
+    """Поиск Graylog по абсолютному окну (UTC ISO). None, если не настроен."""
+    if not (GRAYLOG_URL and GRAYLOG_TOKEN):
+        return None
+    params = {"query": query, "from": frm, "to": to, "limit": limit,
+              "fields": fields, "decorate": "false"}
+    req = urllib.request.Request(
+        GRAYLOG_URL + "/api/search/universal/absolute?" + urllib.parse.urlencode(params),
+        headers={"Authorization": "Basic " + base64.b64encode(
+            (GRAYLOG_TOKEN + ":token").encode()).decode(),
+            "Accept": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=60))
+
+
+def storm_analysis(a):
+    """Для агрегационных алертов (шторм/всплеск): выборка Graylog за окно
+    сработки и топ нормализованных паттернов сообщений. Пустая строка,
+    если алерт не агрегационный или выборка невозможна."""
+    src = a.get("alert_source_content")
+    if isinstance(src, str):
+        try:
+            src = json.loads(src)
+        except Exception:
+            return ""
+    if not isinstance(src, dict):
+        return ""
+    frm, to = src.get("timerange_start"), src.get("timerange_end")
+    gb = src.get("group_by_fields") or {}
+    if not (frm and to and isinstance(gb, dict) and gb):
+        return ""
+    terms = ['%s:"%s"' % (k, v) for k, v in gb.items() if v]
+    if not terms:
+        return ""
+    query = " AND ".join(terms)
+    try:
+        data = graylog_abs(query, frm, to, limit=400)
+    except Exception as e:
+        return ("ВЫБОРКА ЛОГОВ ШТОРМА: ошибка запроса Graylog (%s) — "
+                "содержимое недоступно, вердикт только по счётчику, "
+                "склоняться к эскалации." % e)
+    if not data:
+        return ""
+    total = data.get("total_results")
+    msgs = [m["message"].get("message", "") for m in data.get("messages", [])]
+
+    def norm(s):
+        s = re.sub(r"\d{4}-\d{2}-\d{2}[T ][0-9:.]+(\+\d{2}:?\d{2}|Z)?", "<ts>", s)
+        s = re.sub(r"\b\d{2}/[A-Za-z]{3}/\d{4}:[0-9:]+", "<ts>", s)
+        s = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{16,}\b", "<hex>", s)
+        s = re.sub(r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<ip>", s)
+        s = re.sub(r"\b\d+\b", "<n>", s)
+        return s[:110]
+
+    cnt = collections.Counter(norm(m) for m in msgs if m)
+    lines = [
+        "ВЫБОРКА ЛОГОВ ШТОРМА (Graylog, окно %s — %s, всего %s событий, "
+        "проанализировано последних %d). Топ-паттерны сообщений:"
+        % (to_yekt(frm), to_yekt(to), total, len(msgs))]
+    for pat, n in cnt.most_common(8):
+        lines.append("  [%dx] %s" % (n, pat))
+    return "\n".join(lines)
 
 
 def extract_facts(a):
@@ -393,7 +523,7 @@ def extract_facts(a):
     return "\n".join(lines)
 
 
-SYSTEM_PROMPT = """Ты — автономный SOC-аналитик лаборатории example.com по имени Кибераналитик. По алерту DFIR IRIS ты готовишь итоговый вердикт и РЕШЕНИЕ: закрыть алерт или эскалировать администратору.
+SYSTEM_PROMPT = """Ты — автономный SOC-аналитик лаборатории example.local по имени Кибераналитик. По алерту DFIR IRIS ты готовишь итоговый вердикт и РЕШЕНИЕ: закрыть алерт или эскалировать администратору.
 
 ЖЁСТКИЕ ПРАВИЛА:
 1. Используй ТОЛЬКО факты из блока «РАЗОБРАННЫЕ ФАКТЫ» и базы знаний. Запрещено выдумывать хосты, IP, процессы, пользователей, время, подтверждения владельца.
@@ -409,6 +539,8 @@ SYSTEM_PROMPT = """Ты — автономный SOC-аналитик лабор
 8. Пиши по-русски, вердикт до 200 слов.
 9. Паттерны из разделов «Активность владельца (подтверждена)», «Учебные/плановые активности», «Активность AI-агента Kimi» файла patterns.md — это ПОСТОЯННОЕ подтверждение владельца. Повторное подтверждение по каждому событию не требуется: если процесс, аргументы, хост и пользователь точно совпадают с таким паттерном — считай событие подтверждённым и закрывай. Требуй уточнения владельца только когда событие НЕ совпадает ни с одним паттерном.
 10. База знаний и материалы HOMеWIKI — СПРАВОЧНЫЙ контекст. Запрещено копировать их тексты, заголовки, ссылки и структуру (разделы «Материалы из HOMеWIKI», «Автоматизация и обновление», «Примечание» и т.п.) в ответ. Ответ содержит ТОЛЬКО вердикт, три оценки и строку РЕШЕНИЕ.
+11. Если в фактах есть блок «ВЫБОРКА ЛОГОВ ШТОРМА» — это реальные топ-паттерны сообщений из Graylog за окно сработки. Вердикт по шторму/всплеску обязан опираться на них: определи, штатный это поток (мониторинг, health-check, socket-активация сервисов, регламентные юниты, ротации) или аномальный (ошибки, сканирование, всплески аутентификаций, неизвестные процессы). Большой счётчик сам по себе — НЕ признак угрозы; угроза определяется содержимым. Если паттерны неизвестны и не похожи на штатные — эскалация.
+12. Если в фактах есть «ОТВЕТ АДМИНИСТРАТОРА» — это контекст уточнения владельца. ВАЖНО: автозакрытие в диалоговом раунде выполняется ТОЛЬКО кодовой фразой вида «закрыть, <причина>» из предложенных вариантов — её проверяет скрипт, не ты. Если администратор подтверждает легитимность обычными словами БЕЗ кодовой фразы — вердикт оставь гипотезой и эскаляцируй с напоминанием кодовой фразы. Просьба расследовать/уточнить = эскалация с указанием, что именно проверить. Ответ без отношения к событию игнорируй и решай по фактам.
 
 РЕШЕНИЕ (последняя строка ответа, строго одна из форм):
 «РЕШЕНИЕ: ЗАКРЫТЬ» — только если ВСЕ условия сразу: событие точно совпадает с паттернами из базы знаний (подтверждённая активность владельца/плановые работы/операционный шум/отражённая средствами защиты попытка без последствий), фактов достаточно, все три оценки = угрозы нет.
@@ -479,7 +611,7 @@ def strip_marker(draft):
     return re.sub(r"\n*РЕШЕНИЕ\s*:.*$", "", cleaned.strip(), flags=re.S).strip()
 
 
-def process_alert(a, knowledge, dry_run=False, force=False):
+def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
     aid = a["alert_id"]
     title = a.get("alert_title", "?")
     severity = a.get("alert_severity_id")
@@ -488,8 +620,60 @@ def process_alert(a, knowledge, dry_run=False, force=False):
     if not force and a.get("alert_status_id") not in (None, 2):
         log(f"алерт {aid}: уже закрыт/в работе (status {a.get('alert_status_id')}) — пропуск")
         return "пропуск"
+    # Детерминированные whitelist-правила — ДО генерации: совпадение =
+    # постоянное подтверждение владельца, модель и её ресурсы не нужны.
+    early_rule = match_autoclose_rule(a, RULES)
+    if early_rule:
+        log(f"алерт {aid}: whitelist-правило «{early_rule}» — автозакрытие без генерации")
+        facts = extract_facts(a)
+        comment = (f"{DRAFT_MARK} Автозакрытие локального кибераналитика по "
+                   f"whitelist-правилу «{early_rule}» (активность постоянно "
+                   f"подтверждена владельцем; генерация вердикта не требуется).\n\n"
+                   f"Разобранные факты:\n{facts}")
+        if not dry_run:
+            iris_post_comment(aid, comment)
+            iris_close_alert(aid)
+            log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
+        else:
+            log(f"алерт {aid}: (dry-run) был бы закрыт правилом «{early_rule}»")
+        return "закрыт"
+    # Кодовая фраза администратора «закрыть, <причина>» — детерминированное
+    # закрытие без модели. Обычные слова подтверждения НЕ закрывают.
+    # Предохранитель один: внешний IoC — даже с кодовой фразой нужен разбор.
+    reply_fixed = fix_layout(admin_reply) if admin_reply else None
+    close_reason = match_close_reason(reply_fixed) if reply_fixed else None
+    if close_reason:
+        ioc = ioc_in_alert(a)
+        if ioc:
+            log(f"алерт {aid}: кодовая фраза есть, но внешний адрес {ioc} — "
+                f"эскалация несмотря на кодовую фразу")
+            close_reason = None
+        else:
+            log(f"алерт {aid}: кодовая фраза «{close_reason}» — автозакрытие без генерации")
+            facts = extract_facts(a)
+            comment = (f"{DRAFT_MARK} Алерт закрыт по кодовой фразе "
+                       f"администратора: «{reply_fixed[:400]}».\n"
+                       f"Причина: {close_reason}.\n"
+                       f"На основании явного подтверждения владельца алерт закрыт. "
+                       f"Угроза: нет. Инцидент: не регистрируется. "
+                       f"Нарушение пользователя: нет.\n\n"
+                       f"Разобранные факты:\n{facts}")
+            if not dry_run:
+                iris_post_comment(aid, comment)
+                iris_close_alert(aid)
+                log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
+            else:
+                log(f"алерт {aid}: (dry-run) был бы закрыт по кодовой фразе")
+            return "закрыт"
     log(f"алерт {aid}: {title} — генерация вердикта ({OLLAMA_MODEL})")
     facts = extract_facts(a)
+    if reply_fixed:
+        facts += ("\nОТВЕТ АДМИНИСТРАТОРА (авторитетное уточнение владельца, "
+                  "учесть по правилу 12): «" + reply_fixed[:600] + "»")
+    storm = storm_analysis(a)
+    if storm:
+        facts += "\n" + storm
+        log(f"алерт {aid}: добавлена выборка логов из Graylog (анализ шторма/всплеска)")
     # wiki RAG выключен: частотный поиск приносит нерелевантные статьи,
     # и модель копирует их структуру в вердикт. Контекст — только база знаний.
     wiki_hits = ""
@@ -544,6 +728,11 @@ def process_alert(a, knowledge, dry_run=False, force=False):
         if severity in NO_AUTOCLOSE_SEVERITIES and not rule_hit:
             decision = "escalate"
             guard.append(f"severity {severity} — автозакрытие запрещено")
+        if admin_reply and not close_reason:
+            # диалоговый раунд: автозакрытие — только по кодовой фразе
+            decision = "escalate"
+            guard.append("ответ администратора без кодовой фразы «закрыть, …» — "
+                         "автозакрытие запрещено")
         ioc = ioc_in_alert(a)
         if ioc:
             decision = "escalate"
@@ -565,7 +754,16 @@ def process_alert(a, knowledge, dry_run=False, force=False):
             reason = reason + " (предохранители: " + "; ".join(guard) + ")"
         comment = (f"{DRAFT_MARK} ТРЕБУЕТСЯ РАЗБОР администратора.\n"
                    f"Причина: {reason}\n\n"
-                   f"Гипотеза модели (не итог):\n{draft}")
+                   f"Гипотеза модели (не итог):\n{draft}\n\n"
+                   f"───\n"
+                   f"Для закрытия ответьте одной из кодовых фраз (отдельной строкой):\n"
+                   f"• «закрыть, моя активность»\n"
+                   f"• «закрыть, легитимная активность»\n"
+                   f"• «закрыть, неактуальная информация»\n"
+                   f"• «закрыть, некорректная корреляция»\n"
+                   f"• «закрыть, моё тестирование»\n"
+                   f"Любой другой ответ — продолжение разбора. "
+                   f"Автозакрытие — только кодовой фразой.")
         if not dry_run:
             iris_post_comment(aid, comment)
             log(f"алерт {aid}: эскалация администратору ({reason[:80]})")
@@ -611,6 +809,159 @@ def recent_closed_alerts(hours=26, span=150, cap=20):
     return [a for _dt, a in out[:cap]]
 
 
+# ----------------------------------------------------------------- кейсы
+
+CYBER_UID = None  # user id учётки агента в IRIS (резолвится через /api/v2/me)
+
+
+def open_cases(span=200):
+    d = iris_get(f"/api/v2/cases?per-page={span}")
+    return [c for c in (d.get("data") or [])
+            if (c.get("state") or {}).get("state_name") != "Closed"]
+
+
+def last_human_note(c):
+    """Последняя заметка кейса: (логин_автора, текст). (None, None) — пусто."""
+    cid = c["case_id"]
+    try:
+        notes = iris_get(f"/api/v2/cases/{cid}/notes")
+    except Exception as e:
+        log(f"кейс {cid}: заметки недоступны ({e}) — анализируем")
+        return None, None
+    if not notes:
+        return None, None
+    last = max(notes, key=lambda n: n.get("note_id", 0))
+    uid = last.get("note_user")
+    author = CYBER_LOGIN if (CYBER_UID and uid == CYBER_UID) else f"user_{uid}"
+    return author, str(last.get("note_content", ""))
+
+
+def iris_post_case_note(cid, title, text):
+    req = urllib.request.Request(
+        f"{IRIS_URL}/api/v2/cases/{int(cid)}/notes",
+        data=json.dumps({"note_title": title, "note_content": text}).encode(),
+        headers={"Authorization": "Bearer " + IRIS_KEY,
+                 "Content-Type": "application/json"},
+        method="POST")
+    return urllib.request.urlopen(req, timeout=30)
+
+
+def iris_close_case(cid):
+    req = urllib.request.Request(
+        f"{IRIS_URL}/api/v2/cases/{int(cid)}/close",
+        data=b"{}", method="POST",
+        headers={"Authorization": "Bearer " + IRIS_KEY,
+                 "Content-Type": "application/json"})
+    return urllib.request.urlopen(req, timeout=30)
+
+
+def extract_case_facts(c):
+    sev = (c.get("severity") or {}).get("severity_id") or c.get("severity_id")
+    lines = [f"ID инцидента (кейса): {c.get('case_id')}",
+             f"Название: {c.get('case_name')}",
+             f"Важность (severity id): {sev}",
+             f"Дата открытия: {c.get('open_date')}",
+             f"Состояние: {(c.get('state') or {}).get('state_name')}"]
+    desc = (c.get("case_description") or "").strip()
+    if desc:
+        lines.append("Описание кейса (эскалационная заметка, усечено):\n" + desc[:2000])
+    lines.append("Сеанс пользователя: не применимо (кейс — корреляция алертов)")
+    return "\n".join(lines)
+
+
+def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
+    cid = c["case_id"]
+    # полные данные кейса (в листинге нет описания)
+    try:
+        c = iris_get(f"/api/v2/cases/{cid}")
+    except Exception as e:
+        log(f"кейс {cid}: не удалось получить детали ({e}) — пропуск")
+        return "пропуск"
+    title = c.get("case_name", "?")
+    sev = (c.get("severity") or {}).get("severity_id") or c.get("severity_id")
+    if not force and (c.get("state") or {}).get("state_name") == "Closed":
+        log(f"кейс {cid}: уже закрыт — пропуск")
+        return "пропуск"
+    # Кодовая фраза администратора — детерминированное закрытие без модели.
+    reply_fixed = fix_layout(admin_reply) if admin_reply else None
+    close_reason = match_close_reason(reply_fixed) if reply_fixed else None
+    if close_reason:
+        log(f"кейс {cid}: кодовая фраза «{close_reason}» — автозакрытие без генерации")
+        facts = extract_case_facts(c)
+        note = (f"{DRAFT_MARK} Инцидент закрыт по кодовой фразе "
+                f"администратора: «{reply_fixed[:400]}».\n"
+                f"Причина: {close_reason}.\n"
+                f"На основании явного подтверждения владельца инцидент закрыт. "
+                f"Угроза: нет. Нарушение пользователя: нет.\n\n"
+                f"Разобранные факты:\n{facts}")
+        if not dry_run:
+            iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
+            iris_close_case(cid)
+            log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
+        else:
+            log(f"кейс {cid}: (dry-run) был бы закрыт по кодовой фразе")
+        return "закрыт"
+    log(f"кейс {cid}: {title} — генерация вердикта ({OLLAMA_MODEL})")
+    facts = extract_case_facts(c)
+    if reply_fixed:
+        facts += ("\nОТВЕТ АДМИНИСТРАТОРА (авторитетное уточнение владельца, "
+                  "учесть по правилу 12): «" + reply_fixed[:600] + "»")
+    prompt = (
+        "БАЗА ЗНАНИЙ ЛАБОРАТОРИИ (справочно, не копировать в ответ):\n" + knowledge +
+        "\n\nРАЗОБРАННЫЕ ФАКТЫ ПО ИНЦИДЕНТУ (посчитаны скриптом):\n" + facts +
+        "\n\nИСХОДНЫЙ JSON КЕЙСА (справочно):\n" +
+        json.dumps(c, ensure_ascii=False, default=str)[:4000] +
+        "\n\nПодготовь вердикт по шаблону и вынеси РЕШЕНИЕ. Ответ должен ЗАКАНЧИВАТЬСЯ "
+        "строкой «РЕШЕНИЕ: ЗАКРЫТЬ» или «РЕШЕНИЕ: ЭСКАЛАЦИЯ — <причина>». "
+        "Никаких разделов после неё.")
+    t0 = datetime.datetime.now()
+    draft = ollama_generate(prompt)
+    dt = (datetime.datetime.now() - t0).total_seconds()
+    log(f"кейс {cid}: ответ модели за {dt:.0f} с")
+    decision, payload = parse_decision(draft)
+    guard = []
+    if decision == "close":
+        if not AUTO_CLOSE:
+            decision, guard = "escalate", ["AUTO_CLOSE=0 в config.env"]
+        if sev in NO_AUTOCLOSE_SEVERITIES:
+            decision = "escalate"
+            guard.append(f"severity {sev} — автозакрытие запрещено")
+        if admin_reply and not close_reason:
+            decision = "escalate"
+            guard.append("ответ администратора без кодовой фразы «закрыть, …» — запрещено")
+    if decision == "close":
+        note = (f"{DRAFT_MARK} Вердикт локального кибераналитика ({OLLAMA_MODEL}), "
+                f"автозакрытие.\n\n{payload}")
+        if not dry_run:
+            iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт", note)
+            iris_close_case(cid)
+            log(f"кейс {cid}: вердикт опубликован, кейс ЗАКРЫТ")
+        else:
+            log(f"кейс {cid}: (dry-run) был бы закрыт")
+        return "закрыт"
+    reason = payload if isinstance(payload, str) else "; ".join(payload)
+    if guard:
+        reason = reason + " (предохранители: " + "; ".join(guard) + ")"
+    note = (f"{DRAFT_MARK} ТРЕБУЕТСЯ РАЗБОР администратора.\n"
+            f"Причина: {reason}\n\n"
+            f"Гипотеза модели (не итог):\n{draft}\n\n"
+            f"───\n"
+            f"Для закрытия ответьте одной из кодовых фраз (отдельной строкой):\n"
+            f"• «закрыть, моя активность»\n"
+            f"• «закрыть, легитимная активность»\n"
+            f"• «закрыть, неактуальная информация»\n"
+            f"• «закрыть, некорректная корреляция»\n"
+            f"• «закрыть, моё тестирование»\n"
+            f"Любой другой ответ — продолжение разбора. "
+            f"Автозакрытие — только кодовой фразой.")
+    if not dry_run:
+        iris_post_case_note(cid, f"{DRAFT_MARK} Требуется разбор", note)
+        log(f"кейс {cid}: эскалация администратору ({reason[:120]})")
+    else:
+        log(f"кейс {cid}: (dry-run) эскалация ({reason[:120]})")
+    return "эскалация"
+
+
 def main():
     dry_run = "--dry-run" in sys.argv
     retro = "--recent-closed" in sys.argv
@@ -620,6 +971,14 @@ def main():
     global RULES
     RULES = load_autoclose_rules()
     log(f"whitelist-правил автозакрытия: {len(RULES)}")
+    global CYBER_UID
+    try:
+        me = iris_get("/api/v2/me")
+        CYBER_UID = me.get("user_id") or me.get("id")
+        log(f"учётка агента в IRIS: user_id={CYBER_UID}")
+    except Exception as e:
+        log(f"/api/v2/me недоступен ({e}) — авторство заметок кейсов не различить")
+        CYBER_UID = None
     state = load_state()
 
     if retro:
@@ -635,15 +994,46 @@ def main():
     force = "--force" in sys.argv or retro
     for a in alerts:
         aid = a["alert_id"]
-        if not args and aid in state["drafted"]:
-            log(f"алерт {aid}: черновик уже был — пропуск")
-            continue
+        admin_reply = None
+        if not args:
+            # Диалоговая логика: анализируем, только если комментариев ещё нет
+            # или последний содержательный комментарий — ответ администратора.
+            # После своего комментария молчим до реакции человека.
+            author, admin_reply = last_human_comment(a)
+            if author == CYBER_LOGIN:
+                log(f"алерт {aid}: последний комментарий Кибераналитика — "
+                    f"пропуск до ответа администратора")
+                continue
+            if author:
+                log(f"алерт {aid}: ответ {author} после разбора — повторный анализ")
         try:
-            process_alert(a, knowledge, dry_run=dry_run, force=force)
+            process_alert(a, knowledge, dry_run=dry_run, force=force,
+                          admin_reply=admin_reply)
             state["drafted"].append(aid)
             save_state(state)
         except Exception as e:
             log(f"алерт {aid}: ОШИБКА {e}")
+
+    if not args and not retro:
+        # Инциденты (кейсы): та же диалоговая логика и кодовая фраза,
+        # комментарии кейса — заметки (notes API).
+        cases = open_cases()
+        log(f"к обработке: {len(cases)} кейс(ов)")
+        for c in cases:
+            cid = c["case_id"]
+            admin_reply = None
+            author, admin_reply = last_human_note(c)
+            if author == CYBER_LOGIN:
+                log(f"кейс {cid}: последняя заметка Кибераналитика — "
+                    f"пропуск до ответа администратора")
+                continue
+            if author:
+                log(f"кейс {cid}: ответ {author} после разбора — повторный анализ")
+            try:
+                process_case(c, knowledge, dry_run=dry_run,
+                             admin_reply=admin_reply)
+            except Exception as e:
+                log(f"кейс {cid}: ОШИБКА {e}")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ with open(os.path.join(BASE_DIR, "config.env")) as f:
             k, v = line.split("=", 1)
             CFG[k.strip()] = v.strip()
 
-WIKI_URL = CFG.get("WIKI_URL", "https://homewiki.apps.example.com").rstrip("/")
+WIKI_URL = CFG.get("WIKI_URL", "https://homewiki.apps.example.local").rstrip("/")
 WIKI_USER = CFG.get("WIKI_USER", "admin")
 WIKI_PASS = CFG.get("WIKI_PASS", "admin")
 
