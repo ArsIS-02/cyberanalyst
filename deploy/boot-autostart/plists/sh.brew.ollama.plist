@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>sh.brew.ollama</string>
+  <key>UserName</key><string>admin</string>
+  <key>GroupName</key><string>staff</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/Users/admin/triage-agent/run-ollama.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>/Users/admin</string>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>OLLAMA_FLASH_ATTENTION</key><string>1</string>
+    <key>OLLAMA_HOST</key><string>0.0.0.0</string>
+    <key>OLLAMA_KV_CACHE_TYPE</key><string>q8_0</string>
+    <key>OLLAMA_MODELS</key><string>/Users/admin/.ollama/models</string>
+    <key>OLLAMA_NUM_PARALLEL</key><string>2</string>
+  </dict>
+  <key>WorkingDirectory</key><string>/opt/homebrew/var</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/admin/triage-agent/logs/ollama-system.log</string>
+  <key>StandardErrorPath</key><string>/Users/admin/triage-agent/logs/ollama-system.log</string>
+</dict>
+</plist>

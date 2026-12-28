@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;width:1600px;height:900px;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:linear-gradient(135deg,#f4f8fd 0%,#eef4fa 55%,#e9f5f2 100%);color:#15283e}
+.header{padding:52px 66px 24px}.eyebrow{font-size:17px;font-weight:750;letter-spacing:2.4px;text-transform:uppercase;color:#31736d;margin-bottom:12px}.title{font-size:43px;font-weight:780;letter-spacing:-1.2px}.subtitle{font-size:21px;color:#607287;margin-top:10px}
+.badge{position:absolute;right:65px;top:60px;background:#dff4e9;color:#176444;border:1px solid #a9dfc4;border-radius:18px;padding:15px 21px;font-size:18px;font-weight:700}
+.flow{display:flex;align-items:center;gap:16px;padding:28px 58px 22px}.card{background:rgba(255,255,255,.96);border:1px solid #d7e2ee;border-radius:22px;padding:24px 25px;box-shadow:0 12px 30px rgba(34,64,93,.08)}.step{width:295px;min-height:205px;position:relative}.num{display:inline-flex;width:34px;height:34px;border-radius:11px;align-items:center;justify-content:center;background:#e8effa;color:#39648e;font-size:17px;font-weight:800;margin-bottom:15px}.card h2{font-size:24px;margin:0 0 11px;letter-spacing:-.4px}.card p{font-size:17px;line-height:1.45;color:#5d7085;margin:0}.arrow{font-size:34px;color:#79a2aa;font-weight:400}.storage{border-top:5px solid #8a72d6}.daemon{border-top:5px solid #397bb9}.internal{border-top:5px solid #2b9b82}
+.services{display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px;padding:18px 66px}.service{min-height:190px;padding:23px 26px}.service h2{font-size:23px}.tag{display:inline-block;border-radius:9px;padding:5px 10px;margin:0 7px 8px 0;background:#edf3f9;color:#46647f;font-size:15px;font-weight:650}.green{background:#e0f3ea;color:#237355}.purple{background:#eee9fa;color:#71599d}
+.result{margin:20px 66px 0;border-radius:20px;padding:22px 28px;background:#173b4b;color:white;display:flex;align-items:center;justify-content:space-between;box-shadow:0 12px 28px rgba(23,59,75,.16)}.result .main{font-size:23px;font-weight:750}.result .checks{font-size:18px;color:#c9ece4}.footer{position:absolute;bottom:25px;left:67px;font-size:16px;color:#6d7f91}
+</style></head><body>
+<div class="header"><div class="eyebrow">Cyberanalyst · macOS LaunchDaemon</div><div class="title">Автономное восстановление после перезагрузки</div><div class="subtitle">Системные службы стартуют до графического входа пользователя</div></div>
+<div class="badge">✓ Проверено обычной перезагрузкой</div>
+<div class="flow">
+  <div class="card step storage"><div class="num">1</div><h2>Питание и загрузка</h2><p><b>autorestart = 1</b><br>Обычный запуск без предзагрузочного пароля. Сон отключён.</p></div>
+  <div class="arrow">→</div>
+  <div class="card step daemon"><div class="num">2</div><h2>Системный launchd</h2><p>Шесть LaunchDaemon из <b>/Library/LaunchDaemons</b>. Пользовательская GUI-сессия не нужна.</p></div>
+  <div class="arrow">→</div>
+  <div class="card step storage"><div class="num">3</div><h2>Хранилище</h2><p>Внешний том монтируется по <b>Volume UUID</b>. Podman sparsebundle подключается автоматически.</p></div>
+  <div class="arrow">→</div>
+  <div class="card step internal"><div class="num">4</div><h2>Готовность стека</h2><p>Службы ждут данные и API, затем выполняют проверку HTTP и продолжают расписание.</p></div>
+</div>
+<div class="services">
+  <div class="card service internal"><h2>Ollama</h2><p>Модели на <b>внутреннем диске</b>, поэтому macOS не блокирует фоновый доступ к съёмному тому.</p><div style="margin-top:16px"><span class="tag green">3 модели</span><span class="tag green">/api/tags</span></div></div>
+  <div class="card service"><h2>Open Notebook</h2><p>Rootless Podman и контейнеры восстанавливаются автоматически; проверка панели каждые 60 секунд.</p><div style="margin-top:16px"><span class="tag green">HTTP 200</span><span class="tag">RAG-база</span></div></div>
+  <div class="card service"><h2>Кибераналитик</h2><p>Очередь IRIS — при загрузке и каждые 5 минут. Ночной конвейер знаний — по расписанию.</p><div style="margin-top:16px"><span class="tag purple">300 секунд</span><span class="tag purple">02:12</span></div></div>
+</div>
+<div class="result"><div class="main">Результат: IRIS, модель и веб-панель доступны без входа в macOS</div><div class="checks">TCC deny: 0 &nbsp;·&nbsp; внешняя копия моделей сохранена</div></div>
+<div class="footer">Обезличенная схема · пользователь admin, том Data и example.local являются шаблонами</div>
+</body></html>

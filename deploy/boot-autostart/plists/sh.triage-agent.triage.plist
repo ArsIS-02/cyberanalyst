@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>sh.triage-agent.triage</string>
+  <key>UserName</key><string>admin</string>
+  <key>GroupName</key><string>staff</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>/Users/admin/triage-agent/run.sh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>HOME</key><string>/Users/admin</string><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>/Users/admin/triage-agent/logs/launchd-out.log</string>
+  <key>StandardErrorPath</key><string>/Users/admin/triage-agent/logs/launchd-err.log</string>
+</dict>
+</plist>

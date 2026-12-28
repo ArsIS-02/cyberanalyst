@@ -278,6 +278,32 @@ python3 learn.py pending                  # список ожидающих ру
 один `pending`-файл; активные правила остались байт-в-байт неизменными. Production
 dry-run не создал предложений и не выполнял записей в IRIS. Агрегаты: `evaluation/p1/`.
 
+## v10 (28.12.2026): автономное восстановление после обычной перезагрузки
+
+Ollama, Open Notebook и планировщик Кибераналитика переведены на системные
+LaunchDaemon и восстанавливаются **без входа в графическую сессию macOS**.
+Финальная проверка выполнена обычной перезагрузкой: веб-панель открылась с другого
+устройства, Ollama ответила через API, повторных запретов TCC не возникло.
+
+![Автономный запуск](docs/diagram/boot-autostart.png)
+
+Ключевые изменения:
+
+- пользовательские LaunchAgent заменены шестью системными LaunchDaemon;
+- внешний том монтируется по Volume UUID до запуска контейнеров;
+- модели Ollama перенесены на внутренний диск — macOS больше не блокирует их
+  чтение через `SystemPolicyRemovableVolumes` в фоновой сессии;
+- триаж запускается при загрузке и каждые 5 минут, Open Notebook проверяется
+  каждые 60 секунд, ночной конвейер сохраняет расписание 02:12;
+- `pmset autorestart=1`, `sleep=0`; для запуска после любой обычной
+  перезагрузки без предзагрузочного пароля владелец стационарного хоста явно
+  отключил FileVault. Это компромисс безопасности, а не универсальная
+  рекомендация; `authrestart` при включённом FileVault действует одноразово.
+
+Полное руководство по установке, проверке и Troubleshooting:
+[`docs/autostart-macos.md`](docs/autostart-macos.md). Обезличенные plist и
+сценарии: [`deploy/boot-autostart/`](deploy/boot-autostart/).
+
 ## Скриншоты
 
 Макеты интерфейса (вымышленные обезличенные данные) и реальные скриншоты из IRIS, на которых
@@ -323,10 +349,14 @@ python3 triage.py --recent-closed  # ретроспектива закрытых
 python3 sync_wiki.py               # выгрузить статьи HomeWiki
 python3 learn.py sync              # выгрузить БЗ в Open Notebook
 
-# расписание (macOS LaunchAgent)
-cp deploy/sh.triage-agent.triage.plist ~/Library/LaunchAgents/    # триаж, каждые 5 мин
-cp deploy/sh.triage-agent.nightly.plist ~/Library/LaunchAgents/   # ночной конвейер, 02:12
-launchctl load ~/Library/LaunchAgents/sh.triage-agent.{triage,nightly}.plist
+# автономное расписание (macOS LaunchDaemon)
+# 1. Скопируйте модели Ollama на внутренний диск.
+# 2. Адаптируйте пользователя, пути, Volume UUID и DNS в deploy/boot-autostart/.
+# 3. Установите системные службы по docs/autostart-macos.md:
+sudo /bin/zsh deploy/boot-autostart/install-system-daemons.sh
+
+# Старые plist в deploy/*.plist оставлены как legacy-пример LaunchAgent;
+# для работы без графического входа используйте boot-autostart/.
 ```
 
 ## Цикл самообучения
@@ -362,8 +392,9 @@ launchctl load ~/Library/LaunchAgents/sh.triage-agent.{triage,nightly}.plist
 | `knowledge/pending/` | предложения модели до ручной проверки (не публикуется) |
 | `knowledge/skills/` | 27 SOC-плейбуков с привязкой к MITRE ATT&CK (см. атрибуцию ниже) |
 | `knowledge/distill/` | локальный датасет дистилляции + маппинг псевдонимов (не публикуется) |
-| `deploy/` | LaunchAgent'ы (macOS): триаж каждые 5 мин + ночной конвейер |
-| `docs/diagram/` | цветные схемы: архитектура, диалог с кодовыми фразами, штормы, дистилляция и LoRA (HTML + PNG) |
+| `deploy/` | Legacy LaunchAgent + системные LaunchDaemon в `boot-autostart/` для запуска без GUI-входа |
+| `docs/autostart-macos.md` | Автономный запуск: хранилище, FileVault, питание, установка и Troubleshooting |
+| `docs/diagram/` | Цветные схемы: архитектура, автозапуск, диалог, штормы, дистилляция и LoRA (HTML + PNG) |
 
 ## Атрибуция
 
