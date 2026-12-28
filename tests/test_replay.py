@@ -32,7 +32,15 @@ class ReplayTests(unittest.TestCase):
         }
 
     def generate(self, _prompt):
-        return "Событие на test-host 192.0.2.10\nугроза: нет\nРЕШЕНИЕ: ЗАКРЫТЬ"
+        return json.dumps({
+            "protocol": "Событие на test-host 192.0.2.10, штатное.",
+            "classification": "легитимная активность",
+            "threat": "нет — штатная активность.",
+            "incident": "не регистрируется — воздействия на CIA нет.",
+            "user_violation": "нет — системное событие.",
+            "decision": "ЗАКРЫТЬ",
+            "reason": "факты подтверждают штатность",
+        }, ensure_ascii=False)
 
     def test_pipeline_and_model_only_with_no_network_writes(self):
         with patch("replay.triage.load_knowledge", return_value=""):

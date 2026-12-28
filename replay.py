@@ -41,7 +41,8 @@ def model_digest() -> str:
 
 def make_fingerprint(gold_path: Path) -> dict[str, str]:
     code = "\n".join((BASE / name).read_text(encoding="utf-8")
-                     for name in ("triage.py", "security.py", "audit.py"))
+                     for name in ("triage.py", "security.py", "audit.py",
+                                  "classification.py", "structured_output.py"))
     return {
         "model": triage.OLLAMA_MODEL,
         "model_digest": model_digest(),
