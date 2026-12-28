@@ -207,12 +207,14 @@ def preflight(need_mlx):
         problems.append(f"свободно {free_gb:.0f} ГБ — нужно >= 20 ГБ под модель и адаптер")
     if need_mlx:
         try:
-            import mlx_lm  # noqa: F401
-        except ImportError:
+            subprocess.run([mlx_python(), "-c", "import mlx_lm"],
+                           check=True, capture_output=True)
+        except (ImportError, subprocess.CalledProcessError):
             problems.append(
                 "mlx-lm не установлен: /opt/homebrew/bin/python3 -m venv "
-                + os.path.join(LORA_DIR, "venv") +
-                " && \".../venv/bin/pip\" install mlx-lm")
+                + os.path.join(LORA_DIR, "venv")
+                + " && \"" + os.path.join(LORA_DIR, "venv", "bin", "pip")
+                + "\" install mlx-lm")
     return problems
 
 
@@ -222,14 +224,16 @@ def mlx_python():
     return venv_py if os.path.exists(venv_py) else sys.executable
 
 
-def train_adapter(train_file, adapter_dir, cfg):
-    """Обучение LoRA-адаптера через mlx_lm.lora (отдельный процесс)."""
+def train_adapter(data_dir, adapter_dir, cfg):
+    """Обучение LoRA-адаптера через mlx_lm.lora (отдельный процесс).
+    mlx-lm ждёт КАТАЛОГ с train.jsonl/valid.jsonl/test.jsonl."""
+    train_file = os.path.join(data_dir, "train.jsonl")
     iters = max(20, min(300, len(open(train_file, encoding='utf-8').readlines())
                         * cfg_int(cfg, "LORA_EPOCHS", 3)))
     cmd = [
-        mlx_python(), "-m", "mlx_lm.lora",
+        mlx_python(), "-m", "mlx_lm", "lora",
         "--model", cfg.get("LORA_BASE_MODEL", "mlx-community/Qwen2.5-14B-Instruct-4bit"),
-        "--data", train_file,
+        "--data", data_dir,
         "--train",
         "--fine-tune-type", "lora",
         "--num-layers", str(cfg_int(cfg, "LORA_NUM_LAYERS", 16)),
@@ -245,9 +249,11 @@ def train_adapter(train_file, adapter_dir, cfg):
 
 
 def generate(python, model, adapter_dir, prompt_file, out_file, max_tokens=600):
-    cmd = [python, "-m", "mlx_lm.generate",
+    # mlx-lm 0.32: --prompt-file нет — читаем файл сами и передаём строкой
+    prompt = open(prompt_file, encoding="utf-8").read()
+    cmd = [python, "-m", "mlx_lm", "generate",
            "--model", model,
-           "--prompt-file", prompt_file,
+           "--prompt", prompt,
            "--max-tokens", str(max_tokens),
            "--temp", "0"]
     if adapter_dir:
@@ -310,6 +316,8 @@ def main():
     ap = argparse.ArgumentParser(description="Ночная LoRA-сессия (shadow-режим)")
     ap.add_argument("--train", action="store_true",
                     help="выполнить обучение (по умолчанию — только отчёт)")
+    ap.add_argument("--shadow-only", action="store_true",
+                    help="только shadow-сравнение с уже обученным адаптером")
     ap.add_argument("--min-records", type=int, default=None,
                     help="переопределить LORA_MIN_RECORDS")
     args = ap.parse_args()
@@ -349,12 +357,28 @@ def main():
 
     session_tag = datetime.date.today().isoformat()
     session_dir = os.path.join(LORA_DIR, session_tag)
+
+    if args.shadow_only:
+        adapter_dir = os.path.join(session_dir, "adapter")
+        if not os.path.isdir(adapter_dir):
+            log(f"адаптер не найден: {adapter_dir}")
+            sys.exit(5)
+        leaks = leak_guard(pairs)
+        if leaks:
+            log("утечка приватных данных — сессия прервана")
+            sys.exit(3)
+        _train, eval_set = split_pairs(pairs, eval_frac)
+        log(f"shadow-only: eval {len(eval_set)} записей")
+        if eval_set:
+            shadow_compare(eval_set, adapter_dir, cfg, session_dir)
+        return
+
     os.makedirs(session_dir, mode=0o700, exist_ok=True)
-    train_file = os.path.join(session_dir, "train.jsonl")
-    write_jsonl(train_file, [{"messages": p["messages"]} for p in train])
-    write_jsonl(os.path.join(session_dir, "eval.jsonl"),
+    write_jsonl(os.path.join(session_dir, "train.jsonl"),
+                [{"messages": p["messages"]} for p in train])
+    write_jsonl(os.path.join(session_dir, "valid.jsonl"),
                 [{"messages": p["messages"]} for p in eval_set])
-    log(f"обучающая выборка: {train_file}")
+    log(f"обучающая выборка: {session_dir}/train.jsonl")
 
     if not args.train:
         log("отчёт готов (без --train обучение не запускается)")
@@ -362,7 +386,7 @@ def main():
 
     adapter_dir = os.path.join(session_dir, "adapter")
     try:
-        iters = train_adapter(train_file, adapter_dir, cfg)
+        iters = train_adapter(session_dir, adapter_dir, cfg)
         log(f"обучение завершено за {iters} итераций: {adapter_dir}")
     except subprocess.CalledProcessError as e:
         log(f"обучение прервано с кодом {e.returncode} — прод не затронут")
