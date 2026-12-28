@@ -1,0 +1,137 @@
+{
+  "corpus": {
+    "articles": 130,
+    "chunks": 1369,
+    "dimensions": 768
+  },
+  "external_teacher_calls": 0,
+  "fingerprint": {
+    "corpus_sha256": "d886eefc18981521368a36417a86302a130ef226c19dc4d0907a40eeed0d089a",
+    "evaluation_code_sha256": "bfb66b1e208e9ab439841dc27d4cc682b14bb1a0f2e874aaa6afc089620546e8",
+    "gold_sha256": "3e68ee4b707990575033689da41040ea51bfe434fedd36b361ca5d8b0fe52c5a",
+    "model": "nomic-embed-text:latest",
+    "model_digest": "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
+    "retrieval_code_sha256": "516706177bad0215fb884bae42001f50118ec141175a54eea74975382bb22fce"
+  },
+  "generated_at": "2026-12-28T07:54:25.756376+00:00",
+  "gold": {
+    "negative": 4,
+    "positive": 22,
+    "queries": 26
+  },
+  "iris_writes": 0,
+  "limitations": [
+    "Маленький ручной gold-set: результат не является общей production accuracy.",
+    "Пороги исследованы на том же exploratory set и требуют отдельной проверки.",
+    "Нет подтверждённых вредоносных цепочек: оценивается поиск статей, не вердикты."
+  ],
+  "methods": {
+    "keyword": {
+      "operating_point": {
+        "negative_abstention_rate": 1.0,
+        "negative_false_return_rate": 0.0,
+        "negative_queries": 4,
+        "positive_recall": 0.2727,
+        "top_k": 2
+      },
+      "ranking": {
+        "mrr_at_5": 0.2136,
+        "ndcg_at_5": 0.24,
+        "non_relevant_share_at_5": 0.932,
+        "positive_queries": 22,
+        "recall_at_1": 0.1364,
+        "recall_at_3": 0.2727,
+        "recall_at_5": 0.3182,
+        "returned_results": 103
+      }
+    },
+    "semantic": {
+      "operating_point": {
+        "negative_abstention_rate": 1.0,
+        "negative_false_return_rate": 0.0,
+        "negative_queries": 4,
+        "positive_recall": 0.2727,
+        "top_k": 2
+      },
+      "ranking": {
+        "mrr_at_5": 0.3705,
+        "ndcg_at_5": 0.4243,
+        "non_relevant_share_at_5": 0.8818,
+        "positive_queries": 22,
+        "recall_at_1": 0.2727,
+        "recall_at_3": 0.4545,
+        "recall_at_5": 0.5909,
+        "returned_results": 110
+      },
+      "threshold_sweep": {
+        "0.65": {
+          "negative_abstention_rate": 0.0,
+          "negative_false_return_rate": 1.0,
+          "negative_queries": 4,
+          "positive_recall": 0.3182,
+          "top_k": 2
+        },
+        "0.7": {
+          "negative_abstention_rate": 0.0,
+          "negative_false_return_rate": 1.0,
+          "negative_queries": 4,
+          "positive_recall": 0.3182,
+          "top_k": 2
+        },
+        "0.75": {
+          "negative_abstention_rate": 1.0,
+          "negative_false_return_rate": 0.0,
+          "negative_queries": 4,
+          "positive_recall": 0.2727,
+          "top_k": 2
+        },
+        "0.8": {
+          "negative_abstention_rate": 1.0,
+          "negative_false_return_rate": 0.0,
+          "negative_queries": 4,
+          "positive_recall": 0.2727,
+          "top_k": 2
+        },
+        "0.85": {
+          "negative_abstention_rate": 1.0,
+          "negative_false_return_rate": 0.0,
+          "negative_queries": 4,
+          "positive_recall": 0.1364,
+          "top_k": 2
+        },
+        "0.9": {
+          "negative_abstention_rate": 1.0,
+          "negative_false_return_rate": 0.0,
+          "negative_queries": 4,
+          "positive_recall": 0.0,
+          "top_k": 2
+        }
+      }
+    }
+  },
+  "parameters": {
+    "chunk_overlap": 150,
+    "chunk_size": 1200,
+    "keyword_min_score": 4,
+    "operating_top_k": 2,
+    "ranking_top_k": 5,
+    "semantic_operating_threshold": 0.75
+  },
+  "production_rag_enabled": false,
+  "resources": {
+    "computed_embeddings": 0,
+    "evaluation_seconds": 17.761,
+    "index_build_seconds": 0.126,
+    "query_embedding_seconds": 1.218,
+    "query_embeddings": 26,
+    "reused_embeddings": 1369
+  },
+  "scope": "offline exploratory evaluation; production wiki RAG remains disabled",
+  "semantic_minus_keyword": {
+    "mrr_at_5": 0.1569,
+    "ndcg_at_5": 0.1843,
+    "recall_at_1": 0.1363,
+    "recall_at_3": 0.1818,
+    "recall_at_5": 0.2727
+  }
+}

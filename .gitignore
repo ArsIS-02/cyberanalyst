@@ -22,4 +22,5 @@ replay/checkpoint-*.jsonl
 replay/private-history/
 replay/output-mapping.json
 production-validation/
+.cache/
 *.diff
