@@ -10,6 +10,9 @@ __pycache__/
 # локальный датасет дистилляции и маппинг псевдонимов
 knowledge/distill/
 
+# предложения модели могут содержать приватные regex и названия детектов
+knowledge/pending/
+
 # приватные исходники replay, mapping и сырые черновики
 reference/
 replay/gold-set.jsonl

@@ -1,0 +1,36 @@
+{
+  "stage": "P1",
+  "date": "2026-12-28",
+  "scope": "quarantined_pattern_suggestions",
+  "tests": {
+    "development_total": 49,
+    "development_passed": 49,
+    "production_copy_total": 49,
+    "production_copy_passed": 49,
+    "failures": 0
+  },
+  "synthetic_integration": {
+    "dry_runs": 2,
+    "imports": 2,
+    "unique_pending_files": 1,
+    "idempotent": true,
+    "status": "pending",
+    "activation": "manual_review_required",
+    "raw_evidence_persisted": false,
+    "active_rules_byte_identical": true
+  },
+  "production_validation": {
+    "python_syntax_valid": true,
+    "shell_syntax_valid": true,
+    "dry_run_pending_files_created": 0,
+    "iris_writes": 0,
+    "active_rules_unchanged": true,
+    "live_model_generation_run": false,
+    "live_model_note": "Not run during validation to avoid contention with active triage; integrated into the existing nightly pipeline."
+  },
+  "privacy": {
+    "real_evidence_published": false,
+    "pending_directory_ignored": true,
+    "fixture": "synthetic_only"
+  }
+}

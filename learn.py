@@ -7,6 +7,9 @@
     learn.py note "<тема>" "<текст>"         — добавить заметку напрямую
     learn.py verdict <alert_id> "<текст>"    — подтверждённый вердикт -> history + patterns
     learn.py sync                            — выгрузить базу знаний в Open Notebook (RAG)
+    learn.py suggest [--dry-run]             — локальная модель → предложения в карантин
+    learn.py propose <путь.json> [--dry-run] — проверить/сохранить JSON-предложения
+    learn.py pending                         — показать предложения, ожидающие разбора
 
 База знаний — обычные markdown-файлы в ./knowledge/. Триаж читает
 hosts.md, verdict_template.md, patterns.md и последние файлы history/.
@@ -168,6 +171,26 @@ def main():
         store_verdict(sys.argv[2], sys.argv[3])
     elif mode == "sync":
         sync_notebook()
+    elif mode in ("suggest", "propose", "pending"):
+        from knowledge_pending import PendingStore
+        from pattern_suggestions import parse_proposals, store_proposals, suggest
+        pending = PendingStore(KNOWLEDGE_DIR)
+        dry_run = "--dry-run" in sys.argv[2:]
+        if mode == "suggest":
+            suggest(pending, dry_run=dry_run)
+        elif mode == "propose":
+            if len(sys.argv) < 3 or sys.argv[2].startswith("--"):
+                raise SystemExit("укажите путь к JSON-массиву предложений")
+            with open(sys.argv[2], encoding="utf-8") as f:
+                candidates = parse_proposals(f.read())
+            items = store_proposals(candidates, pending, source="json_import", dry_run=dry_run)
+            print(f"предложений: {len(items)}; режим: {'dry-run' if dry_run else 'pending'}")
+            for item in items:
+                print(f"  {item['proposal_id']} {item['name']} [{item['status']}]")
+        else:
+            items = pending.list_pending()
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            print(f"всего ожидает ручного разбора: {len(items)}")
     else:
         print(__doc__)
 
