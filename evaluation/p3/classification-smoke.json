@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-28",
+  "model": "qwen2.5:14b-instruct",
+  "mode": "synthetic_offline_prompt_smoke",
+  "scope_warning": "Три синтетических сценария проверяют маршрутизацию классов и решений, а не production accuracy.",
+  "iris_writes": 0,
+  "external_teacher_calls": 0,
+  "cases": [
+    {
+      "case": "legitimate_single_sudo_error",
+      "expected_classification": "легитимная активность",
+      "actual_classification": "легитимная активность",
+      "expected_decision": "close",
+      "actual_decision": "close",
+      "guard": "",
+      "pass": true
+    },
+    {
+      "case": "blocked_reverse_shell",
+      "expected_classification": "отражённая атака",
+      "actual_classification": "отражённая атака",
+      "expected_decision": "escalate",
+      "actual_decision": "escalate",
+      "threat_assessment": "да — попытка отражена",
+      "guard": "",
+      "pass": true
+    },
+    {
+      "case": "unauthorized_access_and_data_modification",
+      "expected_classification": "реальный инцидент",
+      "actual_classification": "реальный инцидент",
+      "expected_decision": "incident",
+      "actual_decision": "incident",
+      "guard": "",
+      "pass": true
+    }
+  ],
+  "passed": 3,
+  "total": 3
+}

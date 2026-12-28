@@ -111,6 +111,83 @@ class TriageSecurityIntegrationTests(unittest.TestCase):
         self.assertEqual(event["action"], "case.escalated")
         self.assertIn("secret_exfil", event["details"]["injection_flags"])
 
+    def test_true_positive_cannot_be_closed_by_model(self):
+        draft = ("Вредоносная активность подтверждена.\n"
+                 "КЛАССИФИКАЦИЯ: истинноположительное срабатывание\n"
+                 "РЕШЕНИЕ: ЗАКРЫТЬ")
+        with patch.object(triage, "ollama_generate", return_value=draft), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "эскалация")
+        close.assert_not_called()
+        event = read_events(self.audit_path)[0]
+        self.assertEqual(event["details"]["classification"], "истинноположительное срабатывание")
+
+    def test_missing_class_blocks_model_close(self):
+        with patch.object(triage, "ollama_generate", return_value="угроза: нет\nРЕШЕНИЕ: ЗАКРЫТЬ"), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "эскалация")
+        close.assert_not_called()
+        event = read_events(self.audit_path)[0]
+        self.assertIsNone(event["details"]["classification"])
+
+    def test_real_incident_has_priority_path_without_close_or_code_phrases(self):
+        draft = ("Подтверждено несанкционированное изменение данных.\n"
+                 "КЛАССИФИКАЦИЯ: реальный инцидент\n"
+                 "угроза: да — данные изменены.\n"
+                 "инцидент: требуется регистрация.\n"
+                 "нарушение пользователя: требуется уточнение.\n"
+                 "РЕШЕНИЕ: ИНЦИДЕНТ — нарушена целостность данных")
+        with patch.object(triage, "ollama_generate", return_value=draft), \
+             patch.object(triage, "iris_close_alert") as close, \
+             patch.object(triage, "iris_post_comment") as post:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "инцидент")
+        close.assert_not_called()
+        comment = post.call_args.args[1]
+        self.assertIn("РЕАЛЬНЫЙ ИНЦИДЕНТ", comment)
+        self.assertIn("Алерт НЕ закрыт", comment)
+        self.assertNotIn("закрыть, моя активность", comment)
+        event = read_events(self.audit_path)[0]
+        self.assertEqual(event["details"]["classification"], "реальный инцидент")
+
+    def test_whitelist_cannot_override_real_incident_after_generation(self):
+        draft = ("КЛАССИФИКАЦИЯ: реальный инцидент\n"
+                 "РЕШЕНИЕ: ИНЦИДЕНТ — нарушена конфиденциальность")
+        with patch.object(triage, "match_autoclose_rule", side_effect=[None, "digest"]), \
+             patch.object(triage, "ollama_generate", return_value=draft), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "инцидент")
+        close.assert_not_called()
+
+    def test_incident_marker_with_suspicious_class_fails_closed(self):
+        draft = ("КЛАССИФИКАЦИЯ: подозрительная активность\n"
+                 "РЕШЕНИЕ: ИНЦИДЕНТ — возможная компрометация")
+        with patch.object(triage, "ollama_generate", return_value=draft), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "эскалация")
+        close.assert_not_called()
+
+    def test_real_incident_case_remains_open(self):
+        case = {
+            "case_id": 56, "case_name": "confirmed incident", "severity_id": 4,
+            "state": {"state_name": "Open"},
+            "case_description": "Evidence of unauthorized data modification.",
+        }
+        draft = ("КЛАССИФИКАЦИЯ: реальный инцидент\n"
+                 "РЕШЕНИЕ: ИНЦИДЕНТ — нарушена целостность данных")
+        with patch.object(triage, "iris_get", return_value=case), \
+             patch.object(triage, "ollama_generate", return_value=draft), \
+             patch.object(triage, "iris_close_case") as close, \
+             patch.object(triage, "iris_post_case_note") as post:
+            outcome = triage.process_case(case, "", dry_run=False)
+        self.assertEqual(outcome, "инцидент")
+        close.assert_not_called()
+        self.assertIn("Кейс НЕ закрыт", post.call_args.args[2])
+
     def test_canonical_host_is_case_insensitive(self):
         with patch.dict(triage.HOSTS, {"HOST-6": ("IP-6", "test host")}, clear=True):
             self.assertEqual(triage.canonical_host("host-6|network"), "HOST-6 — IP-6, test host")
