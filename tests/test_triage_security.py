@@ -208,5 +208,98 @@ class TriageSecurityIntegrationTests(unittest.TestCase):
             self.assertEqual(triage.canonical_host("HOST_6"), "HOST-6 — IP-6, test host")
 
 
+class ConservativeCloseModeTests(unittest.TestCase):
+    """P7: вердикт модели «ЗАКРЫТЬ» публикуется как готовое закрытие,
+    фактическое закрытие — только whitelist-правилом или кодовой фразой."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.audit_path = root / "audit.jsonl"
+        self.patches = [
+            patch.object(triage, "AUDIT", AuditLogger(self.audit_path, actor="test")),
+            patch.object(triage, "HISTORY_DIR", str(root / "history")),
+            patch.object(triage, "AUTO_CLOSE", True),
+            patch.object(triage, "CLOSE_ON_MODEL_VERDICT", False),
+            patch.object(triage, "RULES", []),
+            patch.object(triage, "storm_analysis", lambda _a: ""),
+            patch.object(triage, "skills_search", lambda *_args, **_kwargs: ""),
+            patch.object(triage, "iris_post_comment", lambda *_args: None),
+            patch.object(triage, "iris_close_alert", lambda *_args: None),
+            patch.object(triage, "iris_post_case_note", lambda *_args: None),
+            patch.object(triage, "iris_close_case", lambda *_args: None),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.tmp.cleanup()
+
+    @staticmethod
+    def alert():
+        return {
+            "alert_id": 101,
+            "alert_title": "DIGEST - Утренний дайджест",
+            "alert_severity_id": 2,
+            "alert_status_id": 6,
+            "alert_source_content": {"fields": {"message": "dgstatus: ok",
+                                                "dgstatus": "ok"}},
+        }
+
+    def test_model_verdict_publishes_ready_to_close_alert(self):
+        with patch.object(triage, "ollama_generate", return_value=verdict_json()), \
+             patch.object(triage, "iris_close_alert") as close, \
+             patch.object(triage, "iris_post_comment") as post:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "к закрытию")
+        close.assert_not_called()
+        comment = post.call_args.args[1]
+        self.assertIn("НЕ закрыт автоматически", comment)
+        self.assertIn("закрыть, легитимная активность", comment)
+        event = read_events(self.audit_path)[0]
+        self.assertIsNone(event["details"]["rule"])
+
+    def test_model_verdict_with_ioc_escalates_not_ready_to_close(self):
+        alert = self.alert()
+        alert["alert_source_content"]["fields"]["message"] = "connection to 203.0.113.66"
+        with patch.object(triage, "ollama_generate", return_value=verdict_json()), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(alert, "", dry_run=False, force=True)
+        self.assertEqual(outcome, "эскалация")
+        close.assert_not_called()
+
+    def test_model_verdict_publishes_ready_to_close_case(self):
+        case = {
+            "case_id": 56, "case_name": "digest case", "severity_id": 2,
+            "state": {"state_name": "Open"},
+            "case_description": "Owner-confirmed operational background.",
+        }
+        with patch.object(triage, "iris_get", return_value=case), \
+             patch.object(triage, "ollama_generate", return_value=verdict_json()), \
+             patch.object(triage, "iris_close_case") as close, \
+             patch.object(triage, "iris_post_case_note") as post:
+            outcome = triage.process_case(case, "", dry_run=False)
+        self.assertEqual(outcome, "к закрытию")
+        close.assert_not_called()
+        self.assertIn("Кейс НЕ закрыт автоматически", post.call_args.args[2])
+        self.assertIn("закрыть, моя активность", post.call_args.args[2])
+
+    def test_legacy_trusted_mode_still_closes(self):
+        with patch.object(triage, "CLOSE_ON_MODEL_VERDICT", True), \
+             patch.object(triage, "ollama_generate", return_value=verdict_json()), \
+             patch.object(triage, "iris_close_alert") as close:
+            outcome = triage.process_alert(self.alert(), "", dry_run=False, force=True)
+        self.assertEqual(outcome, "закрыт")
+        close.assert_called_once()
+
+    def test_whitelist_still_closes_in_conservative_mode(self):
+        triage.RULES = [{"name": "digest", "title_re": "DIGEST", "fields_re": "dgstatus.*ok"}]
+        with patch.object(triage, "ollama_generate", side_effect=AssertionError("модель не нужна")):
+            outcome = triage.process_alert(self.alert(), "", dry_run=True, force=True)
+        self.assertEqual(outcome, "закрыт")
+
+
 if __name__ == "__main__":
     unittest.main()

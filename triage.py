@@ -3,8 +3,11 @@
 """Локальный триаж-агент IRIS — лаборатория example.local.
 
 Пайплайн: IRIS (открытые алерты) -> база знаний -> Ollama (qwen2.5) -> вердикт + решение.
-Режимы работы (config.env: AUTO_CLOSE=1):
-  - закрываемый класс без угрозы и полные факты -> вердикт и АВТОЗАКРЫТИЕ;
+Режимы работы (config.env: CLOSE_ON_MODEL_VERDICT=0 — консервативный, рекомендуется):
+  - whitelist-правило (владелец подтвердил активность) -> автозакрытие без генерации;
+  - кодовая фраза администратора «закрыть, <причина>» -> автозакрытие без генерации;
+  - вердикт модели «ЗАКРЫТЬ» -> публикация как ГОТОВОЕ ЗАКРЫТИЕ, алерт остаётся
+    открытым до кодовой фразы (режим P7, CLOSE_ON_MODEL_VERDICT=0);
   - факты неполные/подозрительно -> «ТРЕБУЕТСЯ РАЗБОР», алерт остаётся открытым;
   - реальный инцидент -> отдельная приоритетная эскалация, без автозакрытия,
     автоматического создания кейса или активного реагирования на хосте.
@@ -99,6 +102,13 @@ CFG = load_config()
 IRIS_URL = CFG["IRIS_URL"].rstrip("/")
 IRIS_KEY = CFG["IRIS_KEY"]
 AUTO_CLOSE = CFG.get("AUTO_CLOSE", "0") == "1"
+# P7 (консервативный режим, рекомендуется, по умолчанию): вердикт модели
+# «ЗАКРЫТЬ» НЕ закрывает алерт/кейс сам — он публикуется как готовое закрытие
+# с кодовыми фразами. Фактически закрывают только детерминированные механизмы:
+# whitelist-правила и кодовая фраза администратора.
+# CLOSE_ON_MODEL_VERDICT=1 — доверенный режим: вердикт модели закрывает
+# алерт (с прежними предохранителями AUTO_CLOSE/severity/IOC).
+CLOSE_ON_MODEL_VERDICT = CFG.get("CLOSE_ON_MODEL_VERDICT", "0") == "1"
 OLLAMA_URL = CFG.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = CFG.get("OLLAMA_MODEL", "qwen2.5:7b-instruct")
 GRAYLOG_URL = CFG.get("GRAYLOG_URL", "").rstrip("/")
@@ -847,24 +857,35 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
         guard.append(class_guard)
     if security_guard and decision in ("close", "incident"):
         decision = "escalate"
+    ready_to_close = False
     if decision == "close":
-        if not AUTO_CLOSE:
-            decision = "escalate"
-            guard.append("AUTO_CLOSE=0 в config.env")
-        if severity in NO_AUTOCLOSE_SEVERITIES and not rule_hit:
-            decision = "escalate"
-            guard.append(f"severity {severity} — автозакрытие запрещено")
-        if admin_reply and not close_reason:
-            # диалоговый раунд: автозакрытие — только по кодовой фразе
-            decision = "escalate"
-            guard.append("ответ администратора без кодовой фразы «закрыть, …» — "
-                         "автозакрытие запрещено")
-        ioc = ioc_in_alert(a)
-        if ioc:
-            decision = "escalate"
-            guard.append(f"внешний адрес {ioc} — требуется проверка")
+        if not rule_hit and not CLOSE_ON_MODEL_VERDICT:
+            # P7: вердикт модели «ЗАКРЫТЬ» — только кандидат на закрытие.
+            ioc = ioc_in_alert(a)
+            if ioc:
+                decision = "escalate"
+                guard.append(f"внешний адрес {ioc} — требуется проверка")
+            else:
+                ready_to_close = True
+        if decision == "close" and not ready_to_close:
+            # whitelist-закрытие или доверенный режим CLOSE_ON_MODEL_VERDICT=1
+            if not AUTO_CLOSE:
+                decision = "escalate"
+                guard.append("AUTO_CLOSE=0 в config.env")
+            if severity in NO_AUTOCLOSE_SEVERITIES and not rule_hit:
+                decision = "escalate"
+                guard.append(f"severity {severity} — автозакрытие запрещено")
+            if admin_reply and not close_reason:
+                # диалоговый раунд: автозакрытие — только по кодовой фразе
+                decision = "escalate"
+                guard.append("ответ администратора без кодовой фразы «закрыть, …» — "
+                             "автозакрытие запрещено")
+            ioc = ioc_in_alert(a)
+            if ioc:
+                decision = "escalate"
+                guard.append(f"внешний адрес {ioc} — требуется проверка")
 
-    if decision == "close":
+    if decision == "close" and not ready_to_close:
         comment = (f"{DRAFT_MARK} Вердикт локального кибераналитика "
                    f"({OLLAMA_MODEL}), автозакрытие.\n\n{payload}")
         if not dry_run:
@@ -874,6 +895,27 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
         else:
             log(f"алерт {aid}: (dry-run) был бы закрыт")
         outcome = "закрыт"
+    elif ready_to_close:
+        reason = payload if isinstance(payload, str) else "; ".join(payload)
+        comment = (f"{DRAFT_MARK} Вердикт локального кибераналитика ({OLLAMA_MODEL}): "
+                   f"ЗАКРЫТЬ — {reason}.\n\n"
+                   f"Вердикт модели (обоснование):\n{draft}\n\n"
+                   f"───\n"
+                   f"Алерт НЕ закрыт автоматически: по настройке лаборатории модель "
+                   f"не закрывает алерты самостоятельно.\n"
+                   f"Чтобы закрыть, ответьте одной из кодовых фраз (отдельной строкой):\n"
+                   f"• «закрыть, моя активность»\n"
+                   f"• «закрыть, легитимная активность»\n"
+                   f"• «закрыть, неактуальная информация»\n"
+                   f"• «закрыть, некорректная корреляция»\n"
+                   f"• «закрыть, моё тестирование»\n"
+                   f"Любой другой ответ — продолжение разбора.")
+        if not dry_run:
+            iris_post_comment(aid, comment)
+            log(f"алерт {aid}: вердикт «закрыть» опубликован как готовое закрытие")
+        else:
+            log(f"алерт {aid}: (dry-run) был бы опубликован как готовое закрытие")
+        outcome = "к закрытию"
     elif decision == "incident":
         comment = (f"{DRAFT_MARK} КЛАССИФИКАЦИЯ МОДЕЛИ: РЕАЛЬНЫЙ ИНЦИДЕНТ. "
                    f"Требуется приоритетный разбор администратора.\n\n"
@@ -1083,16 +1125,43 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         guard.append(class_guard)
     if security_guard and decision in ("close", "incident"):
         decision = "escalate"
+    ready_to_close = False
     if decision == "close":
-        if not AUTO_CLOSE:
-            decision = "escalate"
-            guard.append("AUTO_CLOSE=0 в config.env")
-        if sev in NO_AUTOCLOSE_SEVERITIES:
-            decision = "escalate"
-            guard.append(f"severity {sev} — автозакрытие запрещено")
-        if admin_reply and not close_reason:
-            decision = "escalate"
-            guard.append("ответ администратора без кодовой фразы «закрыть, …» — запрещено")
+        if not CLOSE_ON_MODEL_VERDICT:
+            # P7: вердикт модели «ЗАКРЫТЬ» — только кандидат на закрытие
+            ready_to_close = True
+        else:
+            if not AUTO_CLOSE:
+                decision = "escalate"
+                guard.append("AUTO_CLOSE=0 в config.env")
+            if sev in NO_AUTOCLOSE_SEVERITIES:
+                decision = "escalate"
+                guard.append(f"severity {sev} — автозакрытие запрещено")
+            if admin_reply and not close_reason:
+                decision = "escalate"
+                guard.append("ответ администратора без кодовой фразы «закрыть, …» — запрещено")
+    if ready_to_close:
+        note = (f"{DRAFT_MARK} Вердикт локального кибераналитика ({OLLAMA_MODEL}): "
+                f"ЗАКРЫТЬ.\n\n"
+                f"Вердикт модели (обоснование):\n{draft}\n\n"
+                f"───\n"
+                f"Кейс НЕ закрыт автоматически: по настройке лаборатории модель "
+                f"не закрывает кейсы самостоятельно.\n"
+                f"Чтобы закрыть, ответьте одной из кодовых фраз (отдельной строкой):\n"
+                f"• «закрыть, моя активность»\n"
+                f"• «закрыть, легитимная активность»\n"
+                f"• «закрыть, неактуальная информация»\n"
+                f"• «закрыть, некорректная корреляция»\n"
+                f"• «закрыть, моё тестирование»\n"
+                f"Любой другой ответ — продолжение разбора.")
+        if not dry_run:
+            iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт: закрыть", note)
+            log(f"кейс {cid}: вердикт «закрыть» опубликован как готовое закрытие")
+        else:
+            log(f"кейс {cid}: (dry-run) был бы опубликован как готовое закрытие")
+        audit_decision("case", cid, "к закрытию", dry_run=dry_run, duration=dt,
+                       flags=injection_flags, guard=guard, classification=event_class)
+        return "к закрытию"
     if decision == "close":
         note = (f"{DRAFT_MARK} Вердикт локального кибераналитика ({OLLAMA_MODEL}), "
                 f"автозакрытие.\n\n{payload}")

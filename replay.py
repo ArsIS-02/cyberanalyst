@@ -184,7 +184,8 @@ class ReplayRunner:
         patched_names = ("iris_get", "iris_post_comment", "iris_close_alert",
                          "iris_post_case_note", "iris_close_case", "graylog_abs",
                          "storm_analysis", "match_autoclose_rule", "ioc_in_alert",
-                         "ollama_generate", "AUTO_CLOSE", "RULES", "HISTORY_DIR", "AUDIT", "HOSTS")
+                         "ollama_generate", "AUTO_CLOSE", "CLOSE_ON_MODEL_VERDICT",
+                         "RULES", "HISTORY_DIR", "AUDIT", "HOSTS")
         originals = {name: getattr(triage, name) for name in patched_names}
         triage.HOSTS = {
             build_gold_set.pseudonymize_text(name, self.mapping): (
@@ -209,6 +210,9 @@ class ReplayRunner:
         )
         triage.ollama_generate = measured_generate
         triage.AUTO_CLOSE = True
+        # Replay измеряет качество вердикта модели: сохраняем семантику прогонов
+        # P4–P6 (закрытие по вердикту), независимо от боевого консервативного режима.
+        triage.CLOSE_ON_MODEL_VERDICT = True
         triage.RULES = []
         triage.HISTORY_DIR = str(self.output_dir / "private-history")
         os.makedirs(triage.HISTORY_DIR, mode=0o700, exist_ok=True)

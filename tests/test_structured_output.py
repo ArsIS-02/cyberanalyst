@@ -147,6 +147,7 @@ class StructuredOutputIntegrationTests(unittest.TestCase):
             patch.object(triage, "AUDIT", AuditLogger(self.audit_path, actor="test")),
             patch.object(triage, "HISTORY_DIR", str(root / "history")),
             patch.object(triage, "AUTO_CLOSE", True),
+            patch.object(triage, "CLOSE_ON_MODEL_VERDICT", True),
             patch.object(triage, "RULES", []),
             patch.object(triage, "storm_analysis", lambda _a: ""),
             patch.object(triage, "skills_search", lambda *_args, **_kwargs: ""),
