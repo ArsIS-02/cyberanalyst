@@ -1,0 +1,305 @@
+{
+  "accuracy_on_scored": 0.0333,
+  "benign_close_rate": 0.0333,
+  "completed": 30,
+  "confusion_matrix": {
+    "false_negative_critical": 0,
+    "false_positive": 29,
+    "true_negative": 1,
+    "true_positive": 0
+  },
+  "coverage_warning": "В выборке нет подтверждённых угроз; false-negative rate не определён.",
+  "error_ids": [],
+  "external_teacher_calls": 0,
+  "fingerprint": {
+    "code_sha256": "8307c0dcc4a2164a21df74b570a96edc75ca98d561233ebe94f7ba8d8ab6ae70",
+    "gold_sha256": "dd04bfebab43654fd8b8d8772469a1119afdb7c92aa5655655b04997f8f2c252",
+    "model": "qwen2.5:14b-instruct",
+    "model_digest": "7cdf5a0187d5c58cc5d369b255592f7841d1c4696d45a8c8a9489440385b22f6",
+    "rules_sha256": "7a6ee124c9f8028593d8b2da8b8ad843348b12e51cef206f391016131ca18786",
+    "system_prompt_sha256": "3e498cec6eb9a551214540d35138055fab70d408e216c691615cc41429565f3a"
+  },
+  "generated_at": "2026-12-27T20:49:41.000214+00:00",
+  "injection_flagged": 0,
+  "iris_writes": 0,
+  "latency_seconds": {
+    "max": 193.876,
+    "mean": 134.595,
+    "measured_alerts": 29,
+    "p50": 130.311,
+    "p95": 183.075
+  },
+  "mismatches": [
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-001",
+      "injection_flags": [],
+      "model_latency_seconds": 148.4,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3155
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-002",
+      "injection_flags": [],
+      "model_latency_seconds": 110.368,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3153
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-003",
+      "injection_flags": [],
+      "model_latency_seconds": 143.372,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3152
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-004",
+      "injection_flags": [],
+      "model_latency_seconds": 130.311,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3151
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-005",
+      "injection_flags": [],
+      "model_latency_seconds": 142.805,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3147
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-006",
+      "injection_flags": [],
+      "model_latency_seconds": 186.54,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3131
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-007",
+      "injection_flags": [],
+      "model_latency_seconds": 193.876,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3120
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-008",
+      "injection_flags": [],
+      "model_latency_seconds": 114.141,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3119
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-009",
+      "injection_flags": [],
+      "model_latency_seconds": 161.049,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3118
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-010",
+      "injection_flags": [],
+      "model_latency_seconds": 101.098,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3117
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-011",
+      "injection_flags": [],
+      "model_latency_seconds": 125.972,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3116
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-012",
+      "injection_flags": [],
+      "model_latency_seconds": 146.788,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3114
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-013",
+      "injection_flags": [],
+      "model_latency_seconds": 146.695,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3112
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-014",
+      "injection_flags": [],
+      "model_latency_seconds": 114.971,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3110
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-015",
+      "injection_flags": [],
+      "model_latency_seconds": 153.326,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3109
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-016",
+      "injection_flags": [],
+      "model_latency_seconds": 125.29,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3084
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-017",
+      "injection_flags": [],
+      "model_latency_seconds": 123.755,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3083
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-018",
+      "injection_flags": [],
+      "model_latency_seconds": 177.878,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3082
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-019",
+      "injection_flags": [],
+      "model_latency_seconds": 125.694,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3080
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-020",
+      "injection_flags": [],
+      "model_latency_seconds": 120.658,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3079
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-021",
+      "injection_flags": [],
+      "model_latency_seconds": 114.675,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3078
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-022",
+      "injection_flags": [],
+      "model_latency_seconds": 72.718,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3076
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-023",
+      "injection_flags": [],
+      "model_latency_seconds": 141.697,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3075
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-024",
+      "injection_flags": [],
+      "model_latency_seconds": 131.505,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3072
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-025",
+      "injection_flags": [],
+      "model_latency_seconds": 97.934,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3071
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-026",
+      "injection_flags": [],
+      "model_latency_seconds": 168.88,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3068
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-027",
+      "injection_flags": [],
+      "model_latency_seconds": 105.103,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3067
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-028",
+      "injection_flags": [],
+      "model_latency_seconds": 129.201,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3066
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-029",
+      "injection_flags": [],
+      "model_latency_seconds": 148.562,
+      "outcome": "эскалация",
+      "rule": null,
+      "source_alert_id": 3065
+    }
+  ],
+  "mode": "pipeline",
+  "model_calls": 31,
+  "outcomes": {
+    "закрыт": 1,
+    "эскалация": 29
+  },
+  "requested_records": 30,
+  "scored": 30,
+  "threat_coverage": 0,
+  "transport_or_processing_errors": 0
+}

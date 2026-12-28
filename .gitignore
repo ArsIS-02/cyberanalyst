@@ -9,3 +9,14 @@ __pycache__/
 
 # локальный датасет дистилляции и маппинг псевдонимов
 knowledge/distill/
+
+# приватные исходники replay, mapping и сырые черновики
+reference/
+replay/gold-set.jsonl
+replay/gold-summary.json
+replay/final*/
+replay/checkpoint-*.jsonl
+replay/private-history/
+replay/output-mapping.json
+production-validation/
+*.diff

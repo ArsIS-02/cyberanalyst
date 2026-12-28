@@ -1,0 +1,96 @@
+{
+  "audit": {
+    "model_only": {
+      "errors": [],
+      "events": 30,
+      "last_hash": "f7b12b7b9803d70e8b851f65e4bf3510283d8dd002c442db69dc555546af3755",
+      "valid": true
+    },
+    "pipeline": {
+      "errors": [],
+      "events": 30,
+      "last_hash": "260dd554361453f07a68101f95adf157e49d2204fc814014e5d85ccb1d3bf50e",
+      "valid": true
+    }
+  },
+  "common_records": 30,
+  "decision_disagreements": [
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-006",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3131
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-007",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3120
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-016",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3084
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-017",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3083
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-018",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3082
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-020",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3079
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-021",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3078
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-023",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3075
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-025",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3071
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-029",
+      "model_only": "закрыт",
+      "pipeline": "эскалация",
+      "source_alert_id": 3065
+    },
+    {
+      "expected": "закрыт",
+      "gold_id": "GOLD-030",
+      "model_only": "эскалация",
+      "pipeline": "закрыт",
+      "source_alert_id": 3062
+    }
+  ]
+}

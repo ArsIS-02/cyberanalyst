@@ -1,0 +1,17 @@
+{
+  "clean": true,
+  "model_only_records": 30,
+  "model_outputs_included": false,
+  "pipeline_records": 30,
+  "privacy_scan_findings": {
+    "checkpoint-model_only.jsonl": [],
+    "checkpoint-pipeline.jsonl": [],
+    "comparison.json": [],
+    "gold-set.jsonl": [],
+    "metrics-model_only.json": [],
+    "metrics-pipeline.json": [],
+    "privacy-report.json": []
+  },
+  "raw_files_retained_privately": true,
+  "source_records": 36
+}
