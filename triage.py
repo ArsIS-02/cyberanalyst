@@ -683,9 +683,32 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
     if close_reason:
         ioc = ioc_in_alert(a)
         if ioc or initial_guard:
+            # IOC/injection — зона ручного решения администратора. Ответ уже
+            # получен, поэтому не вызываем модель повторно: после одной заметки
+            # Кибераналитика main() будет ждать нового комментария человека.
+            blocked = []
+            if ioc:
+                blocked.append(f"внешний IOC-адрес {ioc}")
+            if initial_guard:
+                blocked.append("признаки prompt injection")
             log(f"алерт {aid}: кодовая фраза отклонена предохранителем "
-                f"(IOC={ioc or 'нет'}, injection={bool(initial_guard)})")
-            close_reason = None
+                f"({'; '.join(blocked)}) — эскалация без генерации")
+            comment = (
+                f"{DRAFT_MARK} Кодовая фраза получена, но автозакрытие запрещено "
+                f"предохранителем.\nПричина: {'; '.join(blocked)}.\n\n"
+                f"По настройке лаборатории такие алерты закрываются только вручную "
+                f"администратором. Повторная генерация не выполняется; следующий "
+                f"анализ будет после нового комментария администратора.")
+            if not dry_run:
+                iris_post_comment(aid, comment)
+                log(f"алерт {aid}: зафиксирован запрет автозакрытия, ожидается ручной разбор")
+            else:
+                log(f"алерт {aid}: (dry-run) эскалация без генерации")
+            audit_decision("alert", aid, "эскалация", dry_run=dry_run,
+                           rule="admin_code_phrase_blocked", flags=initial_flags,
+                           guard=blocked,
+                           duration=(datetime.datetime.now() - started).total_seconds())
+            return "эскалация"
         else:
             log(f"алерт {aid}: кодовая фраза «{close_reason}» — автозакрытие без генерации")
             facts = sanitize_untrusted(extract_facts(a), source="alert_facts").text
