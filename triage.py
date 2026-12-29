@@ -1207,10 +1207,30 @@ def last_human_note(c):
     return author, str(last.get("note_content", ""))
 
 
+def case_notes_directory(cid):
+    """Папка заметок «Кибераналитик» в кейсе: id; создаёт при отсутствии.
+    API v3 требует directory_id (non-null) при создании заметки."""
+    try:
+        d = iris_get(f"/api/v2/cases/{int(cid)}/notes-directories?per_page=100")
+        for item in d.get("data") or []:
+            if item.get("name") == "Кибераналитик":
+                return item.get("id")
+        req = urllib.request.Request(
+            f"{IRIS_URL}/api/v2/cases/{int(cid)}/notes-directories",
+            data=json.dumps({"name": "Кибераналитик"}).encode(),
+            headers={"Authorization": "Bearer " + IRIS_KEY,
+                     "Content-Type": "application/json"},
+            method="POST")
+        return json.load(urllib.request.urlopen(req, timeout=30)).get("id")
+    except Exception:
+        return None
+
+
 def iris_post_case_note(cid, title, text):
     req = urllib.request.Request(
         f"{IRIS_URL}/api/v2/cases/{int(cid)}/notes",
-        data=json.dumps({"note_title": title, "note_content": text}).encode(),
+        data=json.dumps({"note_title": title, "note_content": text,
+                         "directory_id": case_notes_directory(cid)}).encode(),
         headers={"Authorization": "Bearer " + IRIS_KEY,
                  "Content-Type": "application/json"},
         method="POST")
@@ -1272,20 +1292,22 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
                 f"Угроза: нет. Нарушение пользователя: нет.\n\n"
                 f"Разобранные факты:\n{facts}")
         if not dry_run:
-            iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
-            iris_close_case(cid)
-            log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
-            # P10: связанные алерты закрываются одним вердиктом инцидента
+            # P10: связанные алерты комментируем ДО закрытия кейса.
+            # IRIS сам каскадно закрывает алерты кейса ("Alert closed with
+            # case #N, resolution set from the case outcome") — после
+            # iris_close_case выборка case_linked_alerts уже пуста.
             linked = case_linked_alerts(cid)
             for aid2 in linked:
                 try:
                     iris_post_comment(aid2, (f"{DRAFT_MARK} Закрыт вердиктом инцидента #{cid}: "
                         f"«{close_reason}». Подтверждение администратора: "
                         f"«{reply_fixed[:300]}»."))
-                    iris_close_alert(aid2)
-                    log(f"кейс {cid}: алерт {aid2} закрыт каскадом")
+                    log(f"кейс {cid}: алерт {aid2} прокомментирован каскадным вердиктом")
                 except Exception as e:
-                    log(f"кейс {cid}: каскадное закрытие алерта {aid2} не удалось ({e})")
+                    log(f"кейс {cid}: комментарий к алерту {aid2} не удался ({e})")
+            iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
+            iris_close_case(cid)
+            log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
             stream_verdict("c", cid, title, "закрыт",
                            reason=(f"кодовая фраза администратора: {close_reason}; "
                                    f"каскадно закрыто алертов: {len(linked)}"))
