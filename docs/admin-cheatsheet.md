@@ -161,29 +161,26 @@ tail -n 20 /Users/admin/triage-agent/logs/audit.jsonl
 кодовую фразу Кибераналитику; ручное закрытие кейса в интерфейсе IRIS алерты
 не закрывает.
 
-## 8. Панель исключений детектов (exclusions_panel.py)
+## 8. Панель исключений детектов (exclusions.apps.monitoring.test)
 
-Именованные наборы факторов `поле:шаблон`, гасящие срабатывания детектов Graylog:
-суффикс `AND NOT (...)` дописывается в запрос детекта через Graylog API
-(`PUT /api/events/definitions/{id}`), откат возвращает исходный запрос.
-Внешняя зависимость — только API Graylog; локальная модель не нужна.
+Именованные наборы факторов `поле:шаблон`, гасящие срабатывания детектов Graylog
+(суффикс `AND NOT (...)`, идемпотентная замена, откат). Полное описание и
+**источник кода** — в репозитории Graylog: `ArsIS-02/Graylog_streams-alerts`,
+`tools/exclusions-panel/` и глава `docs/45-exclusions-panel.md`.
 
-Деплой — контейнер podman на redos-server (не на Mac mini):
+Эксплуатация в лаборатории (контейнер podman на redos-server):
 
-- Каталог на хосте: `/home/redos/exclusions-panel/` — `exclusions_panel.py`,
-  `Containerfile` (копия в репозитории: `deploy/exclusions-panel.Containerfile`),
-  `exclusions.env` (`GL_URL`, `GL_TOKEN`, `PANEL_USER`, `PANEL_PASS`,
-  `PANEL_SECRET`; права 600), `knowledge/exclusions.json` (хранилище наборов),
-  `lab-ca-bundle.crt` (промежуточный + корень CA лаборатории).
 - Контейнер `exclusions`, сеть `n8n-net`, `--restart=always`, порты наружу не
   публикуются; доступ — только через Caddy: `exclusions.apps.monitoring.test`.
-  Переменная `SSL_CERT_FILE=/etc/ssl/lab-ca-bundle.crt` — иначе панель не
-  доверяет TLS Graylog (сервер не отдаёт промежуточный сертификат).
-- DNS: wildcard на роутере уже покрывает `exclusions.apps.monitoring.test`
-  → 192.168.1.137, отдельная запись не нужна.
-- Карточка Atrium: `backend: exclusions:8791`, `scheme: http`. Проверки
-  «бэкенд» и «сертификат» должны быть зелёными; проверка сертификата работает
-  только для доменов зоны `apps.monitoring.test`.
-- Пересборка: `podman build -t localhost/exclusions-panel:<дата> -f Containerfile .`,
-  затем `podman rm -f exclusions` и `podman run` с теми же томами.
-  Исторический адрес `exclusions.macminim2.local` выведен из эксплуатации.
+- Файлы на хосте: `/home/redos/exclusions-panel/` — `exclusions.env`
+  (`GL_URL`, `GL_TOKEN`, `PANEL_USER`, `PANEL_PASS`, `PANEL_SECRET`; 600),
+  `knowledge/exclusions.json` (хранилище наборов), `lab-ca-bundle.crt`
+  (промежуточный + корень CA; без него панель не доверяет TLS Graylog).
+- DNS: wildcard роутера покрывает адрес → 192.168.1.137, отдельная запись
+  не нужна. Карточка Atrium: `backend: exclusions:8791`, `scheme: http`.
+- Пересборка: собрать образ из `Containerfile` репозитория Graylog,
+  `podman rm -f exclusions` и `podman run` с теми же томами (команды — в
+  cheatsheet репозитория Graylog, глава 45).
+- Вход: admin / пароль из `exclusions.env`.
+
+Исторический адрес `exclusions.macminim2.local` выведен из эксплуатации.
