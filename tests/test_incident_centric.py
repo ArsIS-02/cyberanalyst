@@ -51,7 +51,10 @@ class CaseLinkedAlertsTests(unittest.TestCase):
 class ObserveLinkedAlertTests(unittest.TestCase):
     def _patches(self):
         calls = {"comments": [], "notes": [], "closed_alerts": [], "streams": []}
+        state = {"drafted": [], "stream": {}}
         mocks = [
+            patch.object(triage, "load_state", side_effect=lambda: state),
+            patch.object(triage, "save_state", lambda st: None),
             patch.object(triage, "extract_facts", return_value="факты"),
             patch.object(triage, "storm_analysis", return_value=""),
             patch.object(triage, "untrusted_alert", return_value=[]),

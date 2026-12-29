@@ -1177,9 +1177,19 @@ CYBER_UID = None  # user id учётки агента в IRIS (резолвит�
 
 
 def open_cases(span=200):
-    d = iris_get(f"/api/v2/cases?per-page={span}")
-    return [c for c in (d.get("data") or [])
-            if (c.get("state") or {}).get("state_name") != "Closed"]
+    """Открытые кейсы. API отдаёт страницы с начала (первые case_id), поэтому
+    без листания свежие кейсы за пределами первой страницы терялись."""
+    out = []
+    page = 1
+    while page <= 10:
+        d = iris_get(f"/api/v2/cases?per-page={span}&page={page}")
+        batch = d.get("data") or []
+        out.extend(c for c in batch
+                   if (c.get("state") or {}).get("state_name") != "Closed")
+        if len(batch) < span:
+            break
+        page += 1
+    return out
 
 
 def last_human_note(c):
