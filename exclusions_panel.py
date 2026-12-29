@@ -179,8 +179,16 @@ def split_query(query, suffix):
 def index():
     q = (request.args.get("q") or "").strip().lower()
     store = load_store()
-    defs_all = gl_request("GET", "/api/events/definitions?per_page=200")
-    items = defs_all.get("event_definitions") or []
+    items = []
+    page = 1
+    while page <= 10:
+        batch = gl_request(
+            "GET", f"/api/events/definitions?per_page=200&page={page}")
+        part = batch.get("event_definitions") or []
+        items.extend(part)
+        if len(items) >= (batch.get("total") or 0) or not part:
+            break
+        page += 1
     rows = []
     for e in items:
         title = e.get("title") or ""
