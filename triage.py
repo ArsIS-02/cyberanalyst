@@ -253,6 +253,96 @@ def case_linked_alerts(cid):
             if x.get("alert_status_id") not in (6, 7)]
 
 
+def case_all_alerts(cid):
+    """Все алерты кейса (включая закрытые) — для дозаполнения вердиктов."""
+    try:
+        d = iris_get(f"/api/v2/alerts?case_id={int(cid)}&per-page=100")
+    except Exception:
+        return []
+    return [x["alert_id"] for x in (d.get("data") or [])]
+
+
+def case_closed_by_human(c):
+    """Кейс закрыт не Кибераналитиком (вручную через UI)."""
+    mh = c.get("modification_history") or {}
+    closes = [(k, h) for k, h in mh.items()
+              if "closed" in str(h.get("action", "")).lower()]
+    if not closes:
+        return False
+    last = sorted(closes, key=lambda kh: kh[0])[-1][1]
+    return not (CYBER_UID and last.get("user_id") == CYBER_UID)
+
+
+def alert_has_case_verdict(aid, cid):
+    """У алерта уже есть комментарий Кибераналитика с вердиктом кейса."""
+    try:
+        d = iris_get(f"/api/v2/alerts/{int(aid)}/comments?per_page=100")
+        items = d if isinstance(d, list) else (d.get("data") or [])
+    except Exception:
+        return False
+    marker = f"вердиктом инцидента #{int(cid)}"
+    for cm in items:
+        u = cm.get("user") or {}
+        if u.get("user_login") == CYBER_LOGIN and marker in (cm.get("comment_text") or ""):
+            return True
+    return False
+
+
+def backfill_case_verdicts(dry_run=False):
+    """Вердикт в протоколе алертов при закрытии кейса вручную.
+
+    IRIS закрывает алерты кейса каскадно, но протокол алерта остаётся
+    без вердикта, если кейс закрыл человек через UI. Проставляем
+    комментарий: по последней заметке человека либо с отметкой о ручном
+    закрытии без вердикта. Идемпотентно: проверка существующего
+    комментария перед добавлением.
+    """
+    try:
+        d = iris_get("/api/v2/cases?is_open=false&per_page=25&page=1"
+                     "&order_by=case_id&sort_dir=desc")
+        cases = d.get("data") or []
+    except Exception as e:
+        log(f"backfill: закрытые кейсы недоступны ({e})")
+        return
+    for c in cases:
+        cid = c["case_id"]
+        try:
+            if not case_closed_by_human(c):
+                continue
+            alerts = case_all_alerts(cid)
+            if not alerts:
+                continue
+            verdict = None
+            notes = iris_get(f"/api/v2/cases/{cid}/notes?per_page=100")
+            items = notes if isinstance(notes, list) else (notes.get("data") or [])
+            human = [n for n in items
+                     if not (CYBER_UID and n.get("note_user") == CYBER_UID)]
+            if human:
+                n = max(human, key=lambda x: x.get("note_id", 0))
+                title = (n.get("note_title") or "").strip()
+                body = (n.get("note_content") or "").strip()
+                verdict = (f"«{title}»: {body}" if title else body)[:400]
+            if verdict:
+                text = (f"{DRAFT_MARK} Закрыт вердиктом инцидента #{cid} "
+                        f"(кейс закрыт вручную). Вердикт: {verdict}")
+            else:
+                text = (f"{DRAFT_MARK} Закрыт вердиктом инцидента #{cid} "
+                        f"(кейс закрыт вручную, вердикт в заметках не зафиксирован).")
+            done = 0
+            for aid2 in alerts:
+                if alert_has_case_verdict(aid2, cid):
+                    continue
+                if not dry_run:
+                    iris_post_comment(aid2, text)
+                done += 1
+                log(f"backfill: кейс {cid} → алерт {aid2} вердикт проставлен")
+            if done:
+                stream_verdict("c", cid, c.get("case_name", f"#{cid}"), "закрыт",
+                               reason=f"закрыт вручную; вердикт дозаполнен на алертах: {done}")
+        except Exception as e:
+            log(f"backfill: кейс {cid}: ОШИБКА {e}")
+
+
 def observe_linked_alert(a, knowledge, linked, admin_reply=None, dry_run=False,
                          started=None):
     """P10: анализ алерта, связанного с открытым инцидентом.
@@ -520,7 +610,7 @@ def last_human_comment(a):
     (или API недоступен — тогда не молчим, анализируем).
     """
     try:
-        d = iris_get(f"/api/v2/alerts/{a['alert_id']}/comments")
+        d = iris_get(f"/api/v2/alerts/{a['alert_id']}/comments?per_page=100")
     except Exception as e:
         log(f"алерт {a['alert_id']}: комментарии недоступны ({e}) — анализируем")
         return None, None
@@ -1516,6 +1606,11 @@ def main():
                              admin_reply=admin_reply)
             except Exception as e:
                 log(f"кейс {cid}: ОШИБКА {e}")
+        # P10: вердикт в протоколе алертов, если кейс закрыт человеком вручную
+        try:
+            backfill_case_verdicts(dry_run=dry_run)
+        except Exception as e:
+            log(f"backfill: ОШИБКА {e}")
 
 
 if __name__ == "__main__":
