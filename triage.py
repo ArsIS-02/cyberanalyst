@@ -113,6 +113,14 @@ OLLAMA_URL = CFG.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = CFG.get("OLLAMA_MODEL", "qwen2.5:7b-instruct")
 GRAYLOG_URL = CFG.get("GRAYLOG_URL", "").rstrip("/")
 GRAYLOG_TOKEN = CFG.get("GRAYLOG_TOKEN", "")
+# Stream оперативного штаба (war room chat): короткие вердикты по
+# алертам и инцидентам дублируются в ленту штаба. Отключить:
+# WAR_ROOM_STREAM=0 в config.env.
+WAR_ROOM_STREAM = CFG.get("WAR_ROOM_STREAM", "1") == "1"
+WAR_ROOM_STREAM_ID = int(CFG.get("WAR_ROOM_STREAM_ID", "1"))
+# Повторная публикация вердикта по тому же объекту раньше окна —
+# дубль (страховка от параллельных запусков launchd + ручного).
+STREAM_REPOST_WINDOW = int(CFG.get("STREAM_REPOST_WINDOW", "300"))
 
 # Автозакрытие запрещено для severity из этого множества (IRIS: 4 high, 5 critical)
 NO_AUTOCLOSE_SEVERITIES = {4, 5}
@@ -170,6 +178,52 @@ def iris_post_comment(alert_id, text):
                  "Content-Type": "application/json"},
         method="POST")
     return urllib.request.urlopen(req, timeout=30)
+
+
+def iris_post_stream(body):
+    """Публикация сообщения в Stream (чат) оперативного штаба."""
+    req = urllib.request.Request(
+        f"{IRIS_URL}/api/v2/war-rooms/{WAR_ROOM_STREAM_ID}/chat",
+        data=json.dumps({"body": body}).encode(),
+        headers={"Authorization": "Bearer " + IRIS_KEY,
+                 "Content-Type": "application/json"},
+        method="POST")
+    return urllib.request.urlopen(req, timeout=30)
+
+
+STREAM_ICONS = {"закрыт": "✅", "к закрытию": "🟡", "инцидент": "🚨",
+                "эскалация": "⚠️"}
+
+
+def stream_verdict(kind, oid, title, outcome, event_class=None, reason=""):
+    """Короткий вердикт в Stream штаба. Дубли в пределах окна подавляются;
+    ошибка публикации не прерывает обработку объекта."""
+    if not WAR_ROOM_STREAM:
+        return
+    st = load_state()
+    stream = st.setdefault("stream", {})
+    key = f"{kind}:{oid}"
+    now = datetime.datetime.now().timestamp()
+    prev = stream.get(key)
+    if prev and now - float(prev) < STREAM_REPOST_WINDOW:
+        log(f"stream: {key} уже опубликован {int(now - float(prev))} с назад — пропуск")
+        return
+    kind_name = "Алерт" if kind == "a" else "Инцидент"
+    icon = STREAM_ICONS.get(outcome, "ℹ️")
+    lines = [f"{icon} **{kind_name} #{oid}** — {outcome}"]
+    if title:
+        lines.append(str(title)[:140])
+    if event_class:
+        lines.append(f"Класс: {event_class}")
+    if reason:
+        lines.append(str(reason)[:300])
+    try:
+        iris_post_stream("\n".join(lines))
+        stream[key] = now
+        save_state(st)
+        log(f"stream: вердикт по {kind_name} #{oid} → штаб №{WAR_ROOM_STREAM_ID}")
+    except Exception as e:
+        log(f"stream: публикация не удалась ({e}) — обработка не прервана")
 
 
 def iris_close_alert(alert_id):
@@ -741,6 +795,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_comment(aid, comment)
             iris_close_alert(aid)
             log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
+            stream_verdict("a", aid, title, "закрыт",
+                           reason=f"whitelist-правило «{early_rule}»")
         else:
             log(f"алерт {aid}: (dry-run) был бы закрыт правилом «{early_rule}»")
         audit_decision("alert", aid, "closed", dry_run=dry_run, rule=early_rule,
@@ -774,6 +830,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
             if not dry_run:
                 iris_post_comment(aid, comment)
                 log(f"алерт {aid}: зафиксирован запрет автозакрытия, ожидается ручной разбор")
+                stream_verdict("a", aid, title, "эскалация",
+                               reason="кодовая фраза отклонена предохранителем: " + "; ".join(blocked))
             else:
                 log(f"алерт {aid}: (dry-run) эскалация без генерации")
             audit_decision("alert", aid, "эскалация", dry_run=dry_run,
@@ -795,6 +853,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
                 iris_post_comment(aid, comment)
                 iris_close_alert(aid)
                 log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
+                stream_verdict("a", aid, title, "закрыт",
+                               reason=f"кодовая фраза администратора: {close_reason}")
             else:
                 log(f"алерт {aid}: (dry-run) был бы закрыт по кодовой фразе")
             audit_decision("alert", aid, "closed", dry_run=dry_run, rule="admin_code_phrase",
@@ -892,6 +952,9 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_comment(aid, comment)
             iris_close_alert(aid)
             log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
+            stream_verdict("a", aid, title, "закрыт", event_class=event_class,
+                           reason=(f"whitelist «{rule_hit}»" if rule_hit
+                                   else "вердикт модели (доверенный режим)"))
         else:
             log(f"алерт {aid}: (dry-run) был бы закрыт")
         outcome = "закрыт"
@@ -913,6 +976,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_comment(aid, comment)
             log(f"алерт {aid}: вердикт «закрыть» опубликован как готовое закрытие")
+            stream_verdict("a", aid, title, "к закрытию", event_class=event_class,
+                           reason=str(reason))
         else:
             log(f"алерт {aid}: (dry-run) был бы опубликован как готовое закрытие")
         outcome = "к закрытию"
@@ -926,6 +991,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_comment(aid, comment)
             log(f"алерт {aid}: приоритетная эскалация реального инцидента")
+            stream_verdict("a", aid, title, "инцидент", event_class=event_class,
+                           reason="реальный инцидент — приоритетный разбор администратора")
         else:
             log(f"алерт {aid}: (dry-run) приоритетная эскалация реального инцидента")
         outcome = "инцидент"
@@ -948,6 +1015,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_comment(aid, comment)
             log(f"алерт {aid}: эскалация администратору ({reason[:80]})")
+            stream_verdict("a", aid, title, "эскалация", event_class=event_class,
+                           reason=str(reason))
         else:
             log(f"алерт {aid}: (dry-run) эскалация ({reason[:80]})")
         outcome = "эскалация"
@@ -1089,6 +1158,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
             iris_close_case(cid)
             log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
+            stream_verdict("c", cid, title, "закрыт",
+                           reason=f"кодовая фраза администратора: {close_reason}")
         else:
             log(f"кейс {cid}: (dry-run) был бы закрыт по кодовой фразе")
         audit_decision("case", cid, "closed", dry_run=dry_run, rule="admin_code_phrase",
@@ -1157,6 +1228,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт: закрыть", note)
             log(f"кейс {cid}: вердикт «закрыть» опубликован как готовое закрытие")
+            stream_verdict("c", cid, title, "к закрытию", event_class=event_class,
+                           reason="вердикт модели: закрыть — ждёт кодовую фразу")
         else:
             log(f"кейс {cid}: (dry-run) был бы опубликован как готовое закрытие")
         audit_decision("case", cid, "к закрытию", dry_run=dry_run, duration=dt,
@@ -1169,6 +1242,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт", note)
             iris_close_case(cid)
             log(f"кейс {cid}: вердикт опубликован, кейс ЗАКРЫТ")
+            stream_verdict("c", cid, title, "закрыт", event_class=event_class,
+                           reason="вердикт модели (доверенный режим)")
         else:
             log(f"кейс {cid}: (dry-run) был бы закрыт")
         audit_decision("case", cid, "closed", dry_run=dry_run, duration=dt,
@@ -1184,6 +1259,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_case_note(cid, f"{DRAFT_MARK} Реальный инцидент — требуется разбор", note)
             log(f"кейс {cid}: приоритетная эскалация реального инцидента")
+            stream_verdict("c", cid, title, "инцидент", event_class=event_class,
+                           reason="реальный инцидент — приоритетный разбор администратора")
         else:
             log(f"кейс {cid}: (dry-run) приоритетная эскалация реального инцидента")
         audit_decision("case", cid, "инцидент", dry_run=dry_run, duration=dt,
@@ -1207,6 +1284,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
     if not dry_run:
         iris_post_case_note(cid, f"{DRAFT_MARK} Требуется разбор", note)
         log(f"кейс {cid}: эскалация администратору ({reason[:120]})")
+        stream_verdict("c", cid, title, "эскалация", event_class=event_class,
+                       reason=str(reason))
     else:
         log(f"кейс {cid}: (dry-run) эскалация ({reason[:120]})")
     audit_decision("case", cid, "escalated", dry_run=dry_run, duration=dt,

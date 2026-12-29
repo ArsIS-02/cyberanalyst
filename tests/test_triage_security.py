@@ -38,6 +38,7 @@ class TriageSecurityIntegrationTests(unittest.TestCase):
             patch.object(triage, "iris_close_alert", lambda *_args: None),
             patch.object(triage, "iris_post_case_note", lambda *_args: None),
             patch.object(triage, "iris_close_case", lambda *_args: None),
+            patch.object(triage, "iris_post_stream", lambda *_args: None),
         ]
         for item in self.patches:
             item.start()
@@ -228,6 +229,7 @@ class ConservativeCloseModeTests(unittest.TestCase):
             patch.object(triage, "iris_close_alert", lambda *_args: None),
             patch.object(triage, "iris_post_case_note", lambda *_args: None),
             patch.object(triage, "iris_close_case", lambda *_args: None),
+            patch.object(triage, "iris_post_stream", lambda *_args: None),
         ]
         for item in self.patches:
             item.start()
