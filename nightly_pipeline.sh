@@ -5,6 +5,7 @@
 #   3. локальная модель → предложения паттернов в карантин pending
 #   4. knowledge → Open Notebook (learn.py sync)
 #   5. псевдонимизация и дистилляция для LoRA
+#   6. протокол сессии обучения у Учителя (teacher_journal.py)
 set -u
 cd "$(dirname "$0")"
 PY=/usr/bin/python3
@@ -23,5 +24,7 @@ mkdir -p logs
   echo "--- шаг 5/5: distill.py (псевдонимизация + датасет для LoRA) ---"
   set -a; [ -f config.env ] && . ./config.env; set +a
   $PY distill.py 2>&1 | tail -15
+  echo "--- шаг 6/6: teacher_journal.py (протокол сессии у Учителя) ---"
+  $PY teacher_journal.py write 2>&1 | tail -3
   echo "=== $(date '+%Y-%m-%d %H:%M:%S') ночной конвейер: финиш ==="
 } >> "$LOG" 2>&1

@@ -465,7 +465,8 @@ def ioc_in_alert(a):
 def load_knowledge():
     """Читает файлы базы знаний (кроме history) одним текстом."""
     parts = []
-    for name in ("hosts.md", "verdict_template.md", "patterns.md"):
+    for name in ("hosts.md", "verdict_template.md", "patterns.md",
+                 "teacher_lessons.md"):
         p = os.path.join(KNOWLEDGE_DIR, name)
         if os.path.exists(p):
             with open(p) as f:
