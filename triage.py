@@ -192,7 +192,7 @@ def iris_post_stream(body):
 
 
 STREAM_ICONS = {"закрыт": "✅", "к закрытию": "🟡", "инцидент": "🚨",
-                "эскалация": "⚠️"}
+                "эскалация": "⚠️", "наблюдение": "🔍"}
 
 
 def stream_verdict(kind, oid, title, outcome, event_class=None, reason=""):
@@ -224,6 +224,106 @@ def stream_verdict(kind, oid, title, outcome, event_class=None, reason=""):
         log(f"stream: вердикт по {kind_name} #{oid} → штаб №{WAR_ROOM_STREAM_ID}")
     except Exception as e:
         log(f"stream: публикация не удалась ({e}) — обработка не прервана")
+
+
+def linked_open_case(a):
+    """Открытый кейс IRIS, с которым связан алерт: (case_id, case) или None."""
+    try:
+        d = iris_get(f"/api/v2/alerts/{a['alert_id']}")
+    except Exception:
+        return None
+    for cid in d.get("cases") or []:
+        try:
+            c = iris_get(f"/api/v2/cases/{int(cid)}")
+        except Exception:
+            continue
+        if (c.get("state") or {}).get("state_name") != "Closed":
+            return int(cid), c
+    return None
+
+
+def case_linked_alerts(cid):
+    """ID открытых алертов, связанных с кейсом (каскадное закрытие).
+    Статус 6 (Closed) и 7 (Merged) пропускаются."""
+    try:
+        d = iris_get(f"/api/v2/alerts?case_id={int(cid)}&per-page=100")
+    except Exception:
+        return []
+    return [x["alert_id"] for x in (d.get("data") or [])
+            if x.get("alert_status_id") not in (6, 7)]
+
+
+def observe_linked_alert(a, knowledge, linked, admin_reply=None, dry_run=False,
+                         started=None):
+    """P10: анализ алерта, связанного с открытым инцидентом.
+
+    Вердикт публикуется как наблюдение: комментарий алерта, заметка кейса,
+    строка в Stream штаба. Алерт НЕ закрывается — ни по whitelist, ни по
+    кодовой фразе, ни по вердикту модели: закрытие — только каскадом по
+    вердикту инцидента при его закрытии."""
+    aid = a["alert_id"]
+    cid, _case = linked
+    title = a.get("alert_title", "?")
+    reply_fixed = fix_layout(admin_reply) if admin_reply else None
+    facts = extract_facts(a)
+    if reply_fixed:
+        facts += ("\nОТВЕТ АДМИНИСТРАТОРА (учтён в наблюдении): «"
+                  + reply_fixed[:600] + "»")
+    storm = storm_analysis(a)
+    if storm:
+        facts += "\n" + storm
+        log(f"алерт {aid}: добавлена выборка логов из Graylog (анализ шторма)")
+    contents = untrusted_alert(a, reply_fixed, storm)
+    guard = injection_guard(contents)
+    flags = tuple(f for c in contents for f in c.flags)
+    facts_content = sanitize_untrusted(facts, source="alert_facts_and_graylog",
+                                       max_chars=16000)
+    raw_content = sanitize_untrusted(trim_alert(a), source="raw_iris_alert",
+                                     max_chars=7000)
+    skill_hit = skills_search(title + " " + facts_content.text)
+    skill_block = ("\n\nПЛЕЙБУК SOC (методическая справка, стиль вердикта не менять):\n" + skill_hit
+                   if skill_hit else "")
+    prompt = (
+        "БАЗА ЗНАНИЙ ЛАБОРАТОРИИ (справочно, не копировать в ответ):\n" + knowledge +
+        "\n\nРАЗОБРАННЫЕ ФАКТЫ (посчитаны скриптом, использовать как есть):\n" + facts_content.prompt_block() +
+        skill_block +
+        "\n\nИСХОДНЫЙ JSON АЛЕРТА (справочно):\n" + raw_content.prompt_block() +
+        "\n\nАлерт связан с открытым инцидентом #" + str(cid) + ". Подготовь протокол наблюдения, "
+        "каноническую КЛАССИФИКАЦИЮ и РЕШЕНИЕ. Ответ должен ЗАКАНЧИВАТЬСЯ строкой "
+        "«РЕШЕНИЕ: ЗАКРЫТЬ», «РЕШЕНИЕ: ЭСКАЛАЦИЯ — <причина>» или "
+        "«РЕШЕНИЕ: ИНЦИДЕНТ — <подтверждённое воздействие>». Никаких разделов после неё."
+    )
+    t0 = datetime.datetime.now()
+    draft = ollama_generate(prompt)
+    dt = (datetime.datetime.now() - t0).total_seconds()
+    log(f"алерт {aid}: наблюдение по инциденту #{cid}, ответ модели за {dt:.0f} с")
+    event_class = parse_classification(draft)
+    decision, payload = parse_decision(draft)
+    reason = payload if isinstance(payload, str) else "; ".join(payload)
+    if list(guard):
+        reason += " (предохранители: " + "; ".join(guard) + ")"
+    header = (f"{DRAFT_MARK} НАБЛЮДЕНИЕ по инциденту #{cid}. Алерт связан с "
+              f"открытым кейсом и не закрывается самостоятельно — закрытие "
+              f"только по вердикту инцидента.\n")
+    if reply_fixed:
+        header += f"Ответ администратора учтён: «{reply_fixed[:200]}».\n"
+    comment = (header + f"\nКласс: {event_class or 'не распознан'}\n"
+               f"Оценка по алерту (в рамках инцидента): {decision} — {reason}\n\n"
+               f"Вердикт модели:\n{draft}")
+    if not dry_run:
+        iris_post_comment(aid, comment)
+        try:
+            iris_post_case_note(cid, f"{DRAFT_MARK} Наблюдение: алерт #{aid}", comment)
+        except Exception as e:
+            log(f"алерт {aid}: заметка кейса #{cid} не опубликована ({e})")
+        stream_verdict("a", aid, title, "наблюдение", event_class=event_class,
+                       reason=f"инцидент #{cid}: {reason}")
+        log(f"алерт {aid}: наблюдение опубликовано (алерт, кейс #{cid}, Stream)")
+    else:
+        log(f"алерт {aid}: (dry-run) наблюдение по инциденту #{cid}")
+    audit_decision("alert", aid, "наблюдение", dry_run=dry_run, duration=dt,
+                   flags=flags, classification=event_class)
+    return "наблюдение"
 
 
 def iris_close_alert(alert_id):
@@ -781,6 +881,14 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
     if not force and a.get("alert_status_id") not in (None, 2):
         log(f"алерт {aid}: уже закрыт/в работе (status {a.get('alert_status_id')}) — пропуск")
         return "пропуск"
+    # P10: алерт, связанный с открытым инцидентом, не закрывается
+    # самостоятельно — анализируется как наблюдение; закрытие — только
+    # каскадом по вердикту инцидента при его закрытии.
+    linked = linked_open_case(a)
+    if linked:
+        log(f"алерт {aid}: связан с открытым инцидентом #{linked[0]} — режим наблюдения")
+        return observe_linked_alert(a, knowledge, linked, admin_reply,
+                                    dry_run=dry_run, started=started)
     # Детерминированные whitelist-правила — ДО генерации, но НЕ выше защиты
     # от инъекций: внешние поля не могут сами разрешить закрытие.
     early_rule = match_autoclose_rule(a, RULES)
@@ -1158,8 +1266,20 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
             iris_close_case(cid)
             log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
+            # P10: связанные алерты закрываются одним вердиктом инцидента
+            linked = case_linked_alerts(cid)
+            for aid2 in linked:
+                try:
+                    iris_post_comment(aid2, (f"{DRAFT_MARK} Закрыт вердиктом инцидента #{cid}: "
+                        f"«{close_reason}». Подтверждение администратора: "
+                        f"«{reply_fixed[:300]}»."))
+                    iris_close_alert(aid2)
+                    log(f"кейс {cid}: алерт {aid2} закрыт каскадом")
+                except Exception as e:
+                    log(f"кейс {cid}: каскадное закрытие алерта {aid2} не удалось ({e})")
             stream_verdict("c", cid, title, "закрыт",
-                           reason=f"кодовая фраза администратора: {close_reason}")
+                           reason=(f"кодовая фраза администратора: {close_reason}; "
+                                   f"каскадно закрыто алертов: {len(linked)}"))
         else:
             log(f"кейс {cid}: (dry-run) был бы закрыт по кодовой фразе")
         audit_decision("case", cid, "closed", dry_run=dry_run, rule="admin_code_phrase",
