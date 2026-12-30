@@ -118,6 +118,9 @@ GRAYLOG_TOKEN = CFG.get("GRAYLOG_TOKEN", "")
 # WAR_ROOM_STREAM=0 в config.env.
 WAR_ROOM_STREAM = CFG.get("WAR_ROOM_STREAM", "1") == "1"
 WAR_ROOM_STREAM_ID = int(CFG.get("WAR_ROOM_STREAM_ID", "1"))
+# Этап 2: отдельная war room с протоколом наблюдений на каждый инцидент.
+# WAR_ROOM_PER_INCIDENT=0 в config.env — всё публикуется в штаб как раньше.
+WAR_ROOM_PER_INCIDENT = CFG.get("WAR_ROOM_PER_INCIDENT", "1") == "1"
 # Повторная публикация вердикта по тому же объекту раньше окна —
 # дубль (страховка от параллельных запусков launchd + ручного).
 STREAM_REPOST_WINDOW = int(CFG.get("STREAM_REPOST_WINDOW", "300"))
@@ -180,10 +183,11 @@ def iris_post_comment(alert_id, text):
     return urllib.request.urlopen(req, timeout=30)
 
 
-def iris_post_stream(body):
-    """Публикация сообщения в Stream (чат) оперативного штаба."""
+def iris_post_stream(body, room_id=None):
+    """Публикация сообщения в Stream (чат) war room: штаба или комнаты инцидента."""
+    rid = int(room_id or WAR_ROOM_STREAM_ID)
     req = urllib.request.Request(
-        f"{IRIS_URL}/api/v2/war-rooms/{WAR_ROOM_STREAM_ID}/chat",
+        f"{IRIS_URL}/api/v2/war-rooms/{rid}/chat",
         data=json.dumps({"body": body}).encode(),
         headers={"Authorization": "Bearer " + IRIS_KEY,
                  "Content-Type": "application/json"},
@@ -191,18 +195,46 @@ def iris_post_stream(body):
     return urllib.request.urlopen(req, timeout=30)
 
 
+def iris_war_room_create(name, description):
+    """Создание war room в IRIS, возвращает war_room_id."""
+    req = urllib.request.Request(
+        f"{IRIS_URL}/api/v2/war-rooms",
+        data=json.dumps({"name": name, "description": description}).encode(),
+        headers={"Authorization": "Bearer " + IRIS_KEY,
+                 "Content-Type": "application/json"},
+        method="POST")
+    d = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+    return int(d["war_room_id"])
+
+
+def iris_war_room_state(rid):
+    """Состояние war room ('open'/'closed'); None при ошибке запроса."""
+    try:
+        req = urllib.request.Request(
+            f"{IRIS_URL}/api/v2/war-rooms/{int(rid)}",
+            headers={"Authorization": "Bearer " + IRIS_KEY})
+        d = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+        return d.get("state")
+    except Exception:
+        return None
+
+
 STREAM_ICONS = {"закрыт": "✅", "к закрытию": "🟡", "инцидент": "🚨",
                 "эскалация": "⚠️", "наблюдение": "🔍"}
 
 
-def stream_verdict(kind, oid, title, outcome, event_class=None, reason=""):
-    """Короткий вердикт в Stream штаба. Дубли в пределах окна подавляются;
-    ошибка публикации не прерывает обработку объекта."""
+def stream_verdict(kind, oid, title, outcome, event_class=None, reason="",
+                   room_id=None):
+    """Короткий вердикт в Stream war room. Дубли в пределах окна подавляются;
+    ошибка публикации не прерывает обработку объекта. room_id=None — штаб,
+    иначе — указанная комната (например, комната инцидента)."""
     if not WAR_ROOM_STREAM:
         return
+    rid = int(room_id or WAR_ROOM_STREAM_ID)
     st = load_state()
     stream = st.setdefault("stream", {})
-    key = f"{kind}:{oid}"
+    key = (f"{kind}:{oid}" if rid == WAR_ROOM_STREAM_ID
+           else f"room{rid}:{kind}:{oid}")
     now = datetime.datetime.now().timestamp()
     prev = stream.get(key)
     if prev and now - float(prev) < STREAM_REPOST_WINDOW:
@@ -218,12 +250,72 @@ def stream_verdict(kind, oid, title, outcome, event_class=None, reason=""):
     if reason:
         lines.append(str(reason)[:300])
     try:
-        iris_post_stream("\n".join(lines))
+        if rid == WAR_ROOM_STREAM_ID:
+            iris_post_stream("\n".join(lines))
+        else:
+            iris_post_stream("\n".join(lines), room_id=rid)
         stream[key] = now
         save_state(st)
-        log(f"stream: вердикт по {kind_name} #{oid} → штаб №{WAR_ROOM_STREAM_ID}")
+        where = (f"штаб №{rid}" if rid == WAR_ROOM_STREAM_ID
+                 else f"комната инцидента №{rid}")
+        log(f"stream: вердикт по {kind_name} #{oid} → {where}")
     except Exception as e:
         log(f"stream: публикация не удалась ({e}) — обработка не прервана")
+
+
+def incident_war_room(cid, case_name, create=True):
+    """Этап 2: war room инцидента с протоколом наблюдений.
+
+    IRIS не хранит связь комнаты с кейсом, поэтому mapping case_id →
+    war_room_id кешируется в state («incident_rooms»). Комната, закрытая
+    человеком, считается устаревшей и заменяется новой. create=False
+    (backfill по закрытым кейсам) — только кеш, без создания комнаты.
+    Ошибки API не прерывают обработку: публикация останется в штабе."""
+    if not (WAR_ROOM_PER_INCIDENT and WAR_ROOM_STREAM):
+        return None
+    st = load_state()
+    rooms = st.setdefault("incident_rooms", {})
+    key = str(cid)
+    ent = rooms.get(key)
+    if ent and iris_war_room_state(ent["id"]) == "open":
+        return int(ent["id"])
+    if not create:
+        return int(ent["id"]) if ent else None
+    name = f"🚨 Инцидент #{cid} — {str(case_name or '')[:80]}"
+    try:
+        rid = iris_war_room_create(name, (
+            f"Протокол наблюдений кибераналитика по инциденту #{cid} "
+            f"({case_name}). Комната открыта автоматически при первом "
+            f"наблюдении по связанному алерту."))
+    except Exception as e:
+        log(f"war room: комната инцидента #{cid} не создана ({e}) — "
+            f"публикация останется в штабе")
+        return None
+    rooms[key] = {"id": rid, "name": name}
+    save_state(st)
+    log(f"war room: создана комната №{rid} для инцидента #{cid}")
+    try:
+        iris_post_stream(
+            f"🚨 **Инцидент #{cid}** — открыта комната протокола №{rid}\n"
+            f"{str(case_name or '')[:140]}")
+    except Exception as e:
+        log(f"war room: сводка в штаб не опубликована ({e})")
+    return rid
+
+
+def stream_case_verdict(cid, title, outcome, event_class=None, reason=""):
+    """Вердикт по кейсу: протокол — в war room инцидента (создаётся при
+    необходимости), сводная строка — в штаб №1."""
+    if not (WAR_ROOM_PER_INCIDENT and WAR_ROOM_STREAM):
+        stream_verdict("c", cid, title, outcome, event_class=event_class,
+                       reason=reason)
+        return
+    room = incident_war_room(cid, title)
+    if room:
+        stream_verdict("c", cid, title, outcome, event_class=event_class,
+                       reason=reason, room_id=room)
+    stream_verdict("c", cid, title, outcome, event_class=event_class,
+                   reason=reason)
 
 
 def linked_open_case(a):
@@ -337,7 +429,13 @@ def backfill_case_verdicts(dry_run=False):
                 done += 1
                 log(f"backfill: кейс {cid} → алерт {aid2} вердикт проставлен")
             if done:
-                stream_verdict("c", cid, c.get("case_name", f"#{cid}"), "закрыт",
+                case_name = c.get("case_name", f"#{cid}")
+                room = incident_war_room(cid, case_name, create=False)
+                if room:
+                    stream_verdict("c", cid, case_name, "закрыт",
+                                   reason=f"закрыт вручную; вердикт дозаполнен "
+                                          f"на алертах: {done}", room_id=room)
+                stream_verdict("c", cid, case_name, "закрыт",
                                reason=f"закрыт вручную; вердикт дозаполнен на алертах: {done}")
         except Exception as e:
             log(f"backfill: кейс {cid}: ОШИБКА {e}")
@@ -406,9 +504,12 @@ def observe_linked_alert(a, knowledge, linked, admin_reply=None, dry_run=False,
             iris_post_case_note(cid, f"{DRAFT_MARK} Наблюдение: алерт #{aid}", comment)
         except Exception as e:
             log(f"алерт {aid}: заметка кейса #{cid} не опубликована ({e})")
+        case_name = _case.get("case_name") if isinstance(_case, dict) else None
+        room = incident_war_room(cid, case_name)
         stream_verdict("a", aid, title, "наблюдение", event_class=event_class,
-                       reason=f"инцидент #{cid}: {reason}")
-        log(f"алерт {aid}: наблюдение опубликовано (алерт, кейс #{cid}, Stream)")
+                       reason=f"инцидент #{cid}: {reason}", room_id=room)
+        log(f"алерт {aid}: наблюдение опубликовано (алерт, кейс #{cid}, "
+            f"{'комната №' + str(room) if room else 'штаб'})")
     else:
         log(f"алерт {aid}: (dry-run) наблюдение по инциденту #{cid}")
     audit_decision("alert", aid, "наблюдение", dry_run=dry_run, duration=dt,
@@ -1399,9 +1500,9 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_case_note(cid, f"{DRAFT_MARK} Закрытие по кодовой фразе", note)
             iris_close_case(cid)
             log(f"кейс {cid}: заметка опубликована, кейс ЗАКРЫТ")
-            stream_verdict("c", cid, title, "закрыт",
-                           reason=(f"кодовая фраза администратора: {close_reason}; "
-                                   f"каскадно закрыто алертов: {len(linked)}"))
+            stream_case_verdict(cid, title, "закрыт",
+                                reason=(f"кодовая фраза администратора: {close_reason}; "
+                                        f"каскадно закрыто алертов: {len(linked)}"))
         else:
             log(f"кейс {cid}: (dry-run) был бы закрыт по кодовой фразе")
         audit_decision("case", cid, "closed", dry_run=dry_run, rule="admin_code_phrase",
@@ -1470,8 +1571,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт: закрыть", note)
             log(f"кейс {cid}: вердикт «закрыть» опубликован как готовое закрытие")
-            stream_verdict("c", cid, title, "к закрытию", event_class=event_class,
-                           reason="вердикт модели: закрыть — ждёт кодовую фразу")
+            stream_case_verdict(cid, title, "к закрытию", event_class=event_class,
+                                reason="вердикт модели: закрыть — ждёт кодовую фразу")
         else:
             log(f"кейс {cid}: (dry-run) был бы опубликован как готовое закрытие")
         audit_decision("case", cid, "к закрытию", dry_run=dry_run, duration=dt,
@@ -1484,8 +1585,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
             iris_post_case_note(cid, f"{DRAFT_MARK} Вердикт", note)
             iris_close_case(cid)
             log(f"кейс {cid}: вердикт опубликован, кейс ЗАКРЫТ")
-            stream_verdict("c", cid, title, "закрыт", event_class=event_class,
-                           reason="вердикт модели (доверенный режим)")
+            stream_case_verdict(cid, title, "закрыт", event_class=event_class,
+                                reason="вердикт модели (доверенный режим)")
         else:
             log(f"кейс {cid}: (dry-run) был бы закрыт")
         audit_decision("case", cid, "closed", dry_run=dry_run, duration=dt,
@@ -1501,8 +1602,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         if not dry_run:
             iris_post_case_note(cid, f"{DRAFT_MARK} Реальный инцидент — требуется разбор", note)
             log(f"кейс {cid}: приоритетная эскалация реального инцидента")
-            stream_verdict("c", cid, title, "инцидент", event_class=event_class,
-                           reason="реальный инцидент — приоритетный разбор администратора")
+            stream_case_verdict(cid, title, "инцидент", event_class=event_class,
+                                reason="реальный инцидент — приоритетный разбор администратора")
         else:
             log(f"кейс {cid}: (dry-run) приоритетная эскалация реального инцидента")
         audit_decision("case", cid, "инцидент", dry_run=dry_run, duration=dt,
@@ -1526,8 +1627,8 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
     if not dry_run:
         iris_post_case_note(cid, f"{DRAFT_MARK} Требуется разбор", note)
         log(f"кейс {cid}: эскалация администратору ({reason[:120]})")
-        stream_verdict("c", cid, title, "эскалация", event_class=event_class,
-                       reason=str(reason))
+        stream_case_verdict(cid, title, "эскалация", event_class=event_class,
+                            reason=str(reason))
     else:
         log(f"кейс {cid}: (dry-run) эскалация ({reason[:120]})")
     audit_decision("case", cid, "escalated", dry_run=dry_run, duration=dt,

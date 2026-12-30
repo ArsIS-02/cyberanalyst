@@ -73,8 +73,10 @@ class ObserveLinkedAlertTests(unittest.TestCase):
                          lambda cid, title, text: calls["notes"].append(cid)),
             patch.object(triage, "iris_close_alert",
                          lambda aid: calls["closed_alerts"].append(aid)),
+            patch.object(triage, "iris_war_room_create", return_value=7),
+            patch.object(triage, "iris_war_room_state", return_value="open"),
             patch.object(triage, "iris_post_stream",
-                         lambda body: calls["streams"].append(body)),
+                         lambda body, room_id=None: calls["streams"].append((body, room_id))),
             patch.object(triage, "log", lambda *a, **k: None),
         ]
         for m in mocks:
@@ -92,8 +94,12 @@ class ObserveLinkedAlertTests(unittest.TestCase):
         self.assertIn("инциденту #320", calls["comments"][0][1])
         self.assertEqual(calls["notes"], [320])
         self.assertEqual(calls["closed_alerts"], [])   # ключевое: не закрывает
-        self.assertEqual(len(calls["streams"]), 1)
-        self.assertIn("наблюдение", calls["streams"][0])
+        # сводка «открыта комната» — в штаб (room_id=None), наблюдение — в комнату 7
+        self.assertEqual(len(calls["streams"]), 2)
+        self.assertIsNone(calls["streams"][0][1])
+        self.assertIn("открыта комната протокола №7", calls["streams"][0][0])
+        self.assertEqual(calls["streams"][1][1], 7)
+        self.assertIn("наблюдение", calls["streams"][1][0])
 
     def test_observation_dry_run_publishes_nothing(self):
         calls = self._patches()
