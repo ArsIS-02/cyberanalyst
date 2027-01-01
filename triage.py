@@ -751,6 +751,25 @@ def open_alerts(span=80):
     return res
 
 
+def deterministic_prio(a):
+    """0 — алерт закроется детерминированно и БЕЗ генерации модели
+    (кодовая фраза владельца либо whitelist-правило, без инъекций):
+    такие алерты идут в цикле первыми, не ждут часов генераций."""
+    try:
+        _, rep = last_human_comment(a)
+        rf = fix_layout(rep) if rep else None
+        cr = match_close_reason(rf) if rf else None
+        if cr and not injection_guard(untrusted_alert(a, rep)):
+            return 0
+        # whitelist без генерации — только для несвязанных с кейсом (P10)
+        if match_autoclose_rule(a, RULES) and not linked_open_case(a) \
+                and not injection_guard(untrusted_alert(a, rep)):
+            return 0
+    except Exception:
+        pass
+    return 1
+
+
 def trim_alert(a, limit=5000):
     """Компактный JSON алерта для промпта."""
     keep = {k: a.get(k) for k in (
@@ -1806,6 +1825,16 @@ def main():
     else:
         alerts = open_alerts()
     log(f"к обработке: {len(alerts)} алерт(ов)")
+    if not args and not retro:
+        # «Быстрая полоса»: сначала детерминированные закрытия (кодовые фразы
+        # владельца и whitelist) — секунды, без модели; генерации — в конце.
+        prio = [deterministic_prio(a) for a in alerts]
+        order = sorted(range(len(alerts)), key=lambda i: (prio[i], i))
+        alerts = [alerts[i] for i in order]
+        n_fast = prio.count(0)
+        if n_fast:
+            log(f"быстрая полоса: {n_fast} детерминированных алертов идут вперёд "
+                f"{len(alerts) - n_fast} генераций")
 
     force = "--force" in sys.argv or retro
     for a in alerts:
