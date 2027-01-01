@@ -724,19 +724,31 @@ def last_human_comment(a):
         str(last.get("comment_text", ""))
 
 
+OPEN_STATUSES = (1, 2, 3, 8)  # New, In Progress, Pending, Escalated
+
+
 def open_alerts(span=80):
-    d = iris_get("/api/v2/alerts?sort=desc&order_by=alert_id&per_page=1")
-    maxid = d["data"][0]["alert_id"]
+    """Все открытые алерты через фильтр по статусам (API это поддерживает).
+
+    Раньше сканировали только последние span ID — старые открытые алерты
+    (с ответами администратора!) выпадали из поля зрения агента навсегда."""
     out = []
-    for i in range(max(1, maxid - span), maxid + 1):
-        try:
-            a = iris_get(f"/api/v2/alerts/{i}")
-        except urllib.error.HTTPError:
-            continue
-        if a.get("alert_status_id") == 6:
-            continue
-        out.append(a)
-    return out
+    for st in OPEN_STATUSES:
+        page = 1
+        while page <= 5:
+            d = iris_get(f"/api/v2/alerts?alert_status_id={st}&per_page=100"
+                         f"&page={page}&sort=desc&order_by=alert_id")
+            items = d.get("data") or []
+            out.extend(items)
+            if len(items) < 100:
+                break
+            page += 1
+    seen, res = set(), []
+    for a in out:
+        if a["alert_id"] not in seen:
+            seen.add(a["alert_id"])
+            res.append(a)
+    return res
 
 
 def trim_alert(a, limit=5000):
@@ -803,6 +815,52 @@ def to_yekt(ts):
         return dt.astimezone(YEKT).strftime("%d.%m.%Y %H:%M:%S +05:00")
     except Exception:
         return f"{ts} (UTC, не распарсено)"
+
+
+def short_facts_comment(a, klass, reason):
+    """Короткий структурированный комментарий-фактура по срабатыванию.
+
+    Шаблон владельца: публикуется отдельным комментарием при закрытии
+    (подытог — отдельно, фактура — отдельно). Всё собирается
+    детерминированно из полей алерта; отсутствующее помечается явно."""
+    aid = a.get("alert_id")
+    src = a.get("alert_source_content")
+    if isinstance(src, str):
+        try:
+            src = json.loads(src)
+        except Exception:
+            src = {}
+    if not isinstance(src, dict):
+        src = {}
+    fields = src.get("fields") or {}
+
+    def val(*keys):
+        for k in keys:
+            v = fields.get(k)
+            if v in (None, "", []):
+                v = a.get(k)
+            if v not in (None, "", []):
+                return str(v)[:120]
+        return "не определено (нет в данных алерта)"
+
+    event_time = "не определено (нет в данных алерта)"
+    raw = src.get("timestamp") or a.get("alert_source_event_time")
+    if raw:
+        event_time = to_yekt(str(raw))
+
+    return (
+        "ФАКТУРА ПО СРАБАТЫВАНИЮ\n"
+        f"id: {aid} | дата регистрации: "
+        f"{to_yekt(str(a.get('alert_creation_time', '')))}\n"
+        f"правило: {a.get('alert_title')}\n"
+        f"время события: {event_time}\n"
+        f"хост: {val('host', 'source', 'key')} | источник: {val('source')} | "
+        f"важность: {a.get('alert_severity_id')}\n"
+        f"пользователь: {val('user', 'winlogbeat_winlog_event_data_TargetUserName', 'acct', 'username')}\n"
+        f"процесс: {val('process_name', 'win_image', 'exe', 'columns_path')} | "
+        f"родитель: {val('parent', 'winlogbeat_winlog_event_data_ParentImage', 'ppid')}\n"
+        f"КЛАСС: {klass} — {reason}"
+    )
 
 
 def graylog_abs(query, frm, to, limit=400, fields="source,message"):
@@ -1029,7 +1087,7 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
     initial_flags = tuple(flag for c in initial_contents for flag in c.flags)
     # параллельные экземпляры (launchd + ручной) могли уже обработать алерт —
     # не тратим генерацию и не дублируем комментарии
-    if not force and a.get("alert_status_id") not in (None, 2):
+    if not force and a.get("alert_status_id") not in (None, 2, 8):
         log(f"алерт {aid}: уже закрыт/в работе (status {a.get('alert_status_id')}) — пропуск")
         return "пропуск"
     # P10: алерт, связанный с открытым инцидентом, не закрывается
@@ -1052,6 +1110,8 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
                    f"Разобранные факты:\n{facts}")
         if not dry_run:
             iris_post_comment(aid, comment)
+            iris_post_comment(aid, short_facts_comment(
+                a, "ЛПС (whitelist)", f"правило «{early_rule}»"))
             iris_close_alert(aid)
             log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
             stream_verdict("a", aid, title, "закрыт",
@@ -1110,6 +1170,7 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
                        f"Разобранные факты:\n{facts}")
             if not dry_run:
                 iris_post_comment(aid, comment)
+                iris_post_comment(aid, short_facts_comment(a, "ЛПС", close_reason))
                 iris_close_alert(aid)
                 log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
                 stream_verdict("a", aid, title, "закрыт",
@@ -1221,6 +1282,10 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
                    f"({OLLAMA_MODEL}), автозакрытие.\n\n{payload}")
         if not dry_run:
             iris_post_comment(aid, comment)
+            iris_post_comment(aid, short_facts_comment(
+                a, event_class or "ЛПС",
+                (f"whitelist «{rule_hit}»" if rule_hit
+                 else "вердикт модели (доверенный режим)")))
             iris_close_alert(aid)
             log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
             stream_verdict("a", aid, title, "закрыт", event_class=event_class,
