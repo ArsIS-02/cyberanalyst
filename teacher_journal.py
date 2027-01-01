@@ -60,16 +60,33 @@ def latest_dataset(distill_dir):
     return best[1]
 
 
+def _loads_teacher(text):
+    """Ответ учителя как JSON; учитель иногда отдаёт сырые обратные слеши
+    (например '.\\account') без экранирования — пробуем починить, иначе None."""
+    try:
+        return json.loads(text or "{}")
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', text))
+    except json.JSONDecodeError:
+        return None
+
+
 def parse_dataset(path):
     """Список разборов: alert_id, title, score, issues, reference_verdict."""
     records = []
+    skipped = 0
     with open(path) as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             rec = json.loads(line)
-            teacher = json.loads(rec.get("teacher", "{}"))
+            teacher = _loads_teacher(rec.get("teacher"))
+            if teacher is None:
+                skipped += 1
+                continue
             records.append({
                 "alert_id": rec.get("alert_id"),
                 "title": (rec.get("pseudo_input") or {}).get("title", "")
@@ -78,6 +95,8 @@ def parse_dataset(path):
                 "issues": (teacher.get("issues") or "").strip(),
                 "reference": (teacher.get("reference_verdict") or "").strip(),
             })
+    if skipped:
+        print(f"пропущено записей с непарсящимся ответом учителя: {skipped}")
     return records
 
 

@@ -43,6 +43,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 KNOWLEDGE_DIR = os.path.join(BASE_DIR, "knowledge")
@@ -123,7 +124,7 @@ def pseudonymize(text, mapping):
     for name in candidate_hosts():
         if name not in mapping["hosts"]:
             mapping["hosts"][name] = f"HOST-{len(mapping['hosts']) + 1}"
-        # точка НЕ блокирует совпадение: ловим и FQDN (host.example.com)
+        # точка НЕ блокирует совпадение: ловим и FQDN (host.monitoring.test)
         text = re.sub(rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])",
                       mapping["hosts"][name], text, flags=re.IGNORECASE)
     def ip_repl(m):
@@ -199,12 +200,70 @@ def closed_alerts_since(cfg, since_ts, limit):
     return sorted(out, key=lambda x: x[0])[:limit]
 
 
+def closed_alerts_unprocessed(cfg, processed_ids, limit):
+    """Закрытые алерты, которых ещё нет в датасетах (дедупликация по alert_id).
+
+    Надёжнее курсора по timestamp: id монотонны, а датасеты — единый источник
+    истины о том, что уже разобрано."""
+    out = []
+    page = 1
+    while len(out) < limit:
+        data = iris_get(cfg, f"/api/v2/alerts?alert_status_id=6&page={page}&per_page=50"
+                             f"&sort=desc&order_by=date_update")
+        items = data.get("data", data) if isinstance(data, dict) else data
+        if not items:
+            break
+        for a in items:
+            if a.get("alert_id") in processed_ids:
+                continue
+            ts = parse_ts(a.get("date_update")) or parse_ts(a.get("alert_creation_time"))
+            if ts:
+                out.append((ts, a))
+            if len(out) >= limit:
+                break
+        if len(items) < 50:
+            break
+        page += 1
+    return sorted(out, key=lambda x: x[0])
+
+
+PROCESSED_FILE = Path(DISTILL_DIR) / "processed.json"
+
+
+def load_processed_ids():
+    ids = set()
+    for p in sorted(Path(DISTILL_DIR).glob("dataset-*.jsonl")):
+        for line in open(p, encoding="utf-8"):
+            try:
+                ids.add(json.loads(line).get("alert_id"))
+            except Exception:
+                continue
+    if PROCESSED_FILE.exists():
+        try:
+            ids |= set(json.load(open(PROCESSED_FILE, encoding="utf-8")))
+        except Exception:
+            pass
+    return ids
+
+
+def save_processed_ids(ids):
+    tmp = PROCESSED_FILE.with_suffix(".tmp")
+    json.dump(sorted(i for i in ids if i is not None), open(tmp, "w"))
+    os.replace(tmp, PROCESSED_FILE)
+
+
 def alert_verdict(cfg, alert_id):
     data = iris_get(cfg, f"/api/v2/alerts/{alert_id}/comments")
     items = data.get("data", data) if isinstance(data, dict) else data
-    for c in (items or []):
+    # Ключи расширены: раньше узнавался только «вердикт», из-за чего
+    # whitelist-автозакрытия и вердикты «Вердикт: …» из массового разбора
+    # не попадали в обучение — дистилляция застревала с нулём записей.
+    keys = ("вердикт", "не угроза", "инцидент", "автозакрытие",
+            "легитимн", "лпс", "закрыто")
+    for c in reversed(items or []):
         t = c.get("comment_text") or ""
-        if "вердикт" in t.lower() or "не угроза" in t.lower() or "инцидент" in t.lower():
+        tl = t.lower()
+        if len(t) >= 30 and any(k in tl for k in keys):
             return t
     return None
 
@@ -324,10 +383,31 @@ def main():
         state = json.load(open(STATE_PATH, encoding="utf-8"))
     days = int(cfg.get("DISTILL_DAYS", "7"))
     since = state["last_ts"] or int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
-    limit = int(cfg.get("DISTILL_MAX_ALERTS", "20"))
+    limit = int(cfg.get("DISTILL_MAX_ALERTS", "50"))
+    # Ретро-режим: обучение на уже закрытых алертах.
+    # --all  — вся история, обход назад от курсора state["retro_cursor"];
+    # --days=N — окно вперёд от водяного знака (max(last_ts, окно)).
+    retro = False
+    retro_days = None
+    for arg in sys.argv[1:]:
+        if arg == "--all":
+            retro = True
+        elif arg.startswith("--days="):
+            retro_days = int(arg.split("=", 1)[1])
+        elif arg.startswith("--limit="):
+            limit = int(arg.split("=", 1)[1])
 
-    alerts = closed_alerts_since(cfg, since, limit)
-    log(f"закрытых алертов с {datetime.fromtimestamp(since, timezone.utc):%Y-%m-%d %H:%M}Z: {len(alerts)}")
+    if retro:
+        processed = load_processed_ids()
+        alerts = closed_alerts_unprocessed(cfg, processed, limit)
+        log(f"ретро: необработанных закрытых алертов (не в датасетах): {len(alerts)}")
+    else:
+        if retro_days is not None:
+            since = max(state["last_ts"] or 0, int(
+                (datetime.now(timezone.utc) - timedelta(days=retro_days)).timestamp()))
+            log(f"окно {retro_days} дн. от водяного знака")
+        alerts = closed_alerts_since(cfg, since, limit)
+        log(f"закрытых алертов с {datetime.fromtimestamp(since, timezone.utc):%Y-%m-%d %H:%M}Z: {len(alerts)}")
 
     teacher_on = teacher_configured(cfg)
     if teacher_on:
@@ -342,9 +422,11 @@ def main():
     written, newest = 0, since
     with open(ds_path, "a", encoding="utf-8") as ds:
         for ts, a in alerts:
+            newest = max(newest, ts)  # водяной знак двигаем по кандидату, а не по факту записи
             aid = a.get("alert_id")
             verdict = alert_verdict(cfg, aid)
             if not verdict:
+                log(f"  алерт {aid}: нет вердикта в комментариях — пропуск")
                 continue
             facts = {
                 "title": a.get("alert_title", ""),
@@ -372,7 +454,13 @@ def main():
             log(f"  алерт {aid}: записан")
 
     save_mapping(mapping)
-    state["last_ts"] = newest
+    if retro:
+        # в датасеты попали только записанные; пропущенные (нет вердикта)
+        # дозаписываем в processed.json, иначе ретро-цикл по ним зацикливается
+        processed |= {a.get("alert_id") for _, a in alerts}
+        save_processed_ids(processed)
+    else:
+        state["last_ts"] = newest
     with open(STATE_PATH, "w", encoding="utf-8") as f:
         json.dump(state, f)
     log(f"готово: {written} записей → {ds_path} (меток в маппинге: "

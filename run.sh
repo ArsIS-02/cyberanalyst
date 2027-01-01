@@ -1,6 +1,22 @@
 #!/bin/sh
 # Запуск триаж-агента: обработка новых открытых алертов IRIS.
-cd /Users/admin/triage-agent || exit 1
+export HOME=/Users/igor
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+cd /Users/igor/triage-agent || exit 1
+
+# При загрузке системы ждём готовности Ollama до пяти минут.
+ready=0
+i=0
+while [ "$i" -lt 150 ]; do
+  if /usr/bin/curl -sS --connect-timeout 2 --max-time 3 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 2
+done
+[ "$ready" -eq 1 ] || exit 1
+
 /usr/bin/python3 triage.py >> logs/run.log 2>&1
 
 # Ежесуточное обновление: статьи HomeWiki + выгрузка базы в Open Notebook.

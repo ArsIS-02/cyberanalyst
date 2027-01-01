@@ -83,9 +83,17 @@ def parse_proposals(text: str) -> list[dict[str, Any]]:
     if not isinstance(document, list):
         raise ValueError("ожидался JSON-массив предложений")
     if len(document) > MAX_PROPOSALS:
-        raise ValueError(f"модель вернула больше {MAX_PROPOSALS} предложений")
+        # раньше здесь был raise — одно избыточное предложение модели роняло
+        # весь шаг learn.py. Обрезаем до лимита.
+        document = document[:MAX_PROPOSALS]
+    # модель может подмешать строки/числа в массив — отбрасываем их,
+    # сохраняя валидные объекты; пустой итог считаем ошибкой
     if not all(isinstance(item, dict) for item in document):
-        raise ValueError("каждое предложение должно быть JSON-объектом")
+        dropped = sum(1 for item in document if not isinstance(item, dict))
+        print(f"предложения: отброшено не-объектов из ответа модели: {dropped}")
+        document = [item for item in document if isinstance(item, dict)]
+    if not document:
+        raise ValueError("модель не вернула ни одного JSON-объекта")
     return document
 
 
@@ -145,7 +153,20 @@ def suggest(store: PendingStore, *, dry_run: bool = False,
     if not source_text.strip():
         print("история пуста — предложения не формируются")
         return []
-    candidates = parse_proposals(ask_local_model(source_text))
+    # локальная модель иногда отвечает не-JSON: один повтор с жёсткой
+    # напоминалкой, затем отказ шага (внешний вызывающий код логирует)
+    last_err: Exception | None = None
+    for attempt in (1, 2):
+        try:
+            candidates = parse_proposals(ask_local_model(source_text))
+            break
+        except ValueError as e:
+            last_err = e
+            if attempt == 1:
+                source_text += ("\n\nВАЖНО: ответь строго одним JSON-массивом "
+                                "предложений без пояснений и markdown.")
+    else:
+        raise last_err  # type: ignore[misc]
     results = store_proposals(candidates, store, source="local_model_history", dry_run=dry_run)
     print(f"предложений: {len(results)}; режим: {'dry-run' if dry_run else 'pending'}")
     for item in results:

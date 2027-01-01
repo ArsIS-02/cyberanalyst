@@ -18,5 +18,10 @@
     "name": "digest-status-normal",
     "title_re": "^DIGEST - ",
     "fields_re": "\"dg_status\": \"всё в норме\""
+  },
+  {
+    "name": "rule-tester-probe",
+    "title_re": ".",
+    "fields_re": "rt-tester|rule-tester sample"
   }
 ]

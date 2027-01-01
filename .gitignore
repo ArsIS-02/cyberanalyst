@@ -1,10 +1,21 @@
+# Секреты и локальная конфигурация
 config.env
+*.env
+*.env.bak-*
+config.env*
+exclusions.env*
+
+# Состояние и данные (не выкладываем)
 processed.json
+state.json
 logs/
 knowledge/history/
 knowledge/learnings/
 knowledge/wiki/
+knowledge/*.jsonl
+knowledge_pending/*.json
 __pycache__/
+*.pyc
 .DS_Store
 
 # локальный датасет дистилляции и маппинг псевдонимов
@@ -24,3 +35,4 @@ replay/output-mapping.json
 production-validation/
 .cache/
 *.diff
+*.bak-*

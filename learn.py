@@ -177,7 +177,12 @@ def main():
         pending = PendingStore(KNOWLEDGE_DIR)
         dry_run = "--dry-run" in sys.argv[2:]
         if mode == "suggest":
-            suggest(pending, dry_run=dry_run)
+            try:
+                suggest(pending, dry_run=dry_run)
+            except Exception as e:
+                # Шаг не должен ронять весь конвейер: модель иногда
+                # возвращает не-JSON — логируем и продолжаем без предложений.
+                print(f"suggest: пропуск шага ({type(e).__name__}: {e})")
         elif mode == "propose":
             if len(sys.argv) < 3 or sys.argv[2].startswith("--"):
                 raise SystemExit("укажите путь к JSON-массиву предложений")
