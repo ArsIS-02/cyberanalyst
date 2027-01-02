@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 
 from audit import AuditLogger
-from classification import decision_guard, parse_classification
+from classification import decision_guard, parse_classification, resolution_for_class
 from security import injection_guard, sanitize_obj, sanitize_untrusted
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -516,12 +516,12 @@ def observe_linked_alert(a, knowledge, linked, admin_reply=None, dry_run=False,
     return "наблюдение"
 
 
-def iris_close_alert(alert_id):
-    """Закрытие алерта: status 6 (Closed) / resolution 6, снятие владельца."""
+def iris_close_alert(alert_id, resolution_id=6):
+    """Закрытие алерта: status 6 (Closed) / resolution_id (по умолчанию 6), снятие владельца."""
     req = urllib.request.Request(
         f"{IRIS_URL}/api/v2/alerts/{int(alert_id)}",
         data=json.dumps({"alert_status_id": 6,
-                         "alert_resolution_status_id": 6,
+                         "alert_resolution_status_id": int(resolution_id),
                          "alert_owner_id": -1}).encode(),
         headers={"Authorization": "Bearer " + IRIS_KEY,
                  "Content-Type": "application/json"},
@@ -1375,7 +1375,7 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
                 a, event_class or "ЛПС",
                 (f"whitelist «{rule_hit}»" if rule_hit
                  else "вердикт модели (доверенный режим)")))
-            iris_close_alert(aid)
+            iris_close_alert(aid, resolution_id=resolution_for_class(event_class))
             log(f"алерт {aid}: вердикт опубликован, алерт ЗАКРЫТ")
             stream_verdict("a", aid, title, "закрыт", event_class=event_class,
                            reason=(f"whitelist «{rule_hit}»" if rule_hit
@@ -1427,16 +1427,7 @@ def process_alert(a, knowledge, dry_run=False, force=False, admin_reply=None):
             reason = reason + " (предохранители: " + "; ".join(guard) + ")"
         comment = (f"{DRAFT_MARK} ТРЕБУЕТСЯ РАЗБОР администратора.\n"
                    f"Причина: {reason}\n\n"
-                   f"Гипотеза модели (не итог):\n{draft}\n\n"
-                   f"───\n"
-                   f"Для закрытия ответьте одной из кодовых фраз (отдельной строкой):\n"
-                   f"• «закрыть, моя активность»\n"
-                   f"• «закрыть, легитимная активность»\n"
-                   f"• «закрыть, неактуальная информация»\n"
-                   f"• «закрыть, некорректная корреляция»\n"
-                   f"• «закрыть, моё тестирование»\n"
-                   f"Любой другой ответ — продолжение разбора. "
-                   f"Автозакрытие — только кодовой фразой.")
+                   f"Гипотеза модели (не итог):\n{draft}")
         if not dry_run:
             iris_post_comment(aid, comment)
             log(f"алерт {aid}: эскалация администратору ({reason[:80]})")
@@ -1775,16 +1766,7 @@ def process_case(c, knowledge, dry_run=False, force=False, admin_reply=None):
         reason = reason + " (предохранители: " + "; ".join(guard) + ")"
     note = (f"{DRAFT_MARK} ТРЕБУЕТСЯ РАЗБОР администратора.\n"
             f"Причина: {reason}\n\n"
-            f"Гипотеза модели (не итог):\n{draft}\n\n"
-            f"───\n"
-            f"Для закрытия ответьте одной из кодовых фраз (отдельной строкой):\n"
-            f"• «закрыть, моя активность»\n"
-            f"• «закрыть, легитимная активность»\n"
-            f"• «закрыть, неактуальная информация»\n"
-            f"• «закрыть, некорректная корреляция»\n"
-            f"• «закрыть, моё тестирование»\n"
-            f"Любой другой ответ — продолжение разбора. "
-            f"Автозакрытие — только кодовой фразой.")
+            f"Гипотеза модели (не итог):\n{draft}")
     if not dry_run:
         iris_post_case_note(cid, f"{DRAFT_MARK} Требуется разбор", note)
         log(f"кейс {cid}: эскалация администратору ({reason[:120]})")

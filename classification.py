@@ -31,6 +31,22 @@ ESCALATION_CLASSES = {
 }
 INCIDENT_CLASSES = {REAL_INCIDENT}
 ALL_CLASSES = CLOSEABLE_CLASSES | ESCALATION_CLASSES | INCIDENT_CLASSES
+# Соответствие закрываемых классов кодам alert_resolution_status_id в IRIS:
+# 1 = False Positive, 4 = Not Applicable, 6 = Legitimate.
+# Неизвестный/не закрываемый класс оставляет безопасное значение по умолчанию 6.
+CLASS_TO_RESOLUTION_ID = {
+    FALSE_POSITIVE: 1,
+    BAD_CORRELATION: 1,
+    OUTDATED: 4,
+    LEGITIMATE: 6,
+    OPERATIONAL: 6,
+    TEST: 6,
+}
+
+
+def resolution_for_class(event_class):
+    """Вернуть код резолюции IRIS для канонического закрываемого класса (по умолчанию 6)."""
+    return CLASS_TO_RESOLUTION_ID.get(event_class, 6)
 
 CLASSIFICATION_LINE = "КЛАССИФИКАЦИЯ: <" + " | ".join(sorted(ALL_CLASSES)) + ">"
 
